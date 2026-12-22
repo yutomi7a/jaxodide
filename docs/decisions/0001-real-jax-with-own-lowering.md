@@ -68,17 +68,19 @@ when all its cells run and print what JAX prints, within the documented floating
 
 What the target implies for the rest of this ADR:
 
+- Decided on 2026-12-22: callbacks are supported by evaluating a jaxpr that contains them on the eager path (see
+  decision 5). `jax.debug.print` is used in 1 tutorial page in `101`, 3 in `201` and 2 in `notebooks`, and
+  `pure_callback` in 2 in `201`.
 - Decided on 2026-12-22: jaxodide presents one host CPU device, as JAX does on a CPU (see decision 1). The examples use
   the device APIs: `jax.devices()` (2 tutorial pages in `201`, 9 in `notebooks`), `x.devices()`, `x.sharding` (1 page in
   `101`, 4 in `201`, 11 in `notebooks`) and `jax.device_put` (7 and 9).
 
 To be confirmed:
 
-- `jax.debug.print` (1 page in `101`, 3 in `201`, 2 in `notebooks`) and `pure_callback` (2 in `201`) are used, so
-  callbacks cannot simply be unsupported.
 - The order of work (decision 4) follows the failures in this set rather than the 75 primitives of the previous test
   cases, and milestone 3 is measured on it rather than on memo's models.
-- Arrays print as JAX prints them (`Array([1., 2.], dtype=float32)`), since doctests compare output.
+- Arrays print as JAX prints them (`Array([1., 2.], dtype=float32)`), since doctests compare output; this includes
+  the values that `jax.debug.print` formats.
 
 ## Decision (proposed)
 
@@ -117,6 +119,16 @@ To be confirmed:
    sin, tanh and pow, NumPy and onnxruntime use different implementations, so eager and jit may differ by a few ulp,
    as eager and jit may in JAX itself (XLA fuses and contracts operations under jit). The difference is measured per
    primitive and documented, and tests compare eager results of those primitives with a stated tolerance.
+   Callbacks (`jax.debug.print` and `jax.debug.callback`, `jax.pure_callback`, `io_callback`) cannot run inside an
+   ONNX model: ONNX has no operator that calls back into Python, and custom operators cannot be added to
+   onnxruntime-web. A jaxpr that contains a callback is therefore not exported: it is evaluated equation by equation on
+   the eager path, and each callback calls its Python function there (decided on 2026-12-22). This keeps the order of
+   ordered callbacks and runs exactly the callbacks left in the jaxpr that JAX's transformations produced (`vmap`,
+   `grad`, and the removal of unused `pure_callback` results). It is slower than one model, which matters little for
+   debugging output. In JAX 0.12.2's tutorials, the 18 code cells with callbacks use them under `jit` (13), with `vmap`
+   (4), with `grad` (3) and with `ordered=True` (2), and none inside `scan`, `while_loop` or `fori_loop`. A callback
+   inside a loop would need the loop run from Python; splitting a jaxpr into models around its callbacks is left until
+   an example needs the speed. `buffer_callback` is out of scope.
 6. **Runtime.** onnxruntime sessions are created without the CPU memory arena, their number is bounded, and a model is
    never kept only because of its shape. jaxodide starts from a copy of jaxort's ONNX writer and runtime (decided on
    2026-12-22; see "Sharing with jaxort" below).
