@@ -164,3 +164,54 @@ def test_native_without_canonicalize_raises():
     assert "lacks the submodules" in process.stdout
 
 
+
+
+def test_jax_internals_fit_jax():
+    from jaxodide import _jax_internals
+
+    assert _jax_internals.problems() == []
+
+
+def test_jax_internals_report_every_misfit(monkeypatch):
+    from jaxodide import _jax_internals
+    from jaxodide._jax_internals import Internal
+
+    misfits = {
+        "no_module": Internal("jax._src.no_such_module", "f", "function", "a test needs it"),
+        "no_attribute": Internal("jax._src.named_sharding", "no_such_function", "function", "a test needs it"),
+        "not_a_dict": Internal("jax._src.named_sharding", "check_pspec", "dict", "a test needs it"),
+        "not_a_class": Internal("jax._src.named_sharding", "check_pspec", "class", "a test needs it"),
+    }
+    for name, internal in misfits.items():
+        monkeypatch.setitem(_jax_internals.INTERNALS, name, internal)
+    with pytest.raises(ImportError) as raised:
+        _jax_internals.check("0.12.2")
+    assert str(raised.value).splitlines() == [
+        "jaxodide does not fit the internals of jax 0.12.2; these are missing or changed:",
+        "- jax._src.no_such_module.f: module jax._src.no_such_module cannot be imported (No module named "
+        "'jax._src.no_such_module') (used because a test needs it)",
+        "- jax._src.named_sharding.no_such_function: missing (used because a test needs it)",
+        "- jax._src.named_sharding.check_pspec: expected a dict, got StrongLRUCache (used because a test needs it)",
+        "- jax._src.named_sharding.check_pspec: expected a class, got StrongLRUCache (used because a test needs it)",
+    ]
+    with pytest.raises(ImportError, match="no_such_function: missing"):
+        _jax_internals.get("no_attribute")
+
+
+def test_jax_internals_are_reached_in_one_place():
+    package = pathlib.Path(__file__).parent.parent / "src" / "jaxodide"
+    others = [path.name for path in package.glob("*.py")
+              if path.name != "_jax_internals.py" and "jax._src" in path.read_text()]
+    assert others == []
+
+
+def test_install_raises_when_an_internal_does_not_fit():
+    code = _INSTALL.replace("jaxodide.install(native)", """from jaxodide import _jax_internals
+_jax_internals.INTERNALS["gone"] = _jax_internals.Internal("jax._src.core", "no_such_name", "class", "a test")
+try:
+    jaxodide.install(native)
+except ImportError as error:
+    print(error)
+    raise SystemExit""")
+    process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert "- jax._src.core.no_such_name: missing (used because a test)" in process.stdout

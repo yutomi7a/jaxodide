@@ -23,8 +23,9 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - `src/jaxodide/` `__init__.py` (`install(native=None)`), `_stub.py` (import hook, placeholders for jaxlib names),
   `_jaxlib.py` (stand-ins and `replacements(native)`, the map from `(module, name)` to what the stubs serve),
   `_client.py` (the XLA client with one host CPU device: `Client`, `Device`, `Memory`, `DeviceList`),
-  `_sharding.py` (jaxlib's sharding classes, onto which JAX moves its own methods, and XLA's `HloSharding` for the
-  shardings of one device: replicated, manual, unknown, unreduced; tiles raise)
+  `_jax_internals.py` (every private JAX object jaxodide uses, `INTERNALS`, reached with `get` and checked at
+  `install()`), `_sharding.py` (jaxlib's sharding classes, onto which JAX moves its own methods, and XLA's
+  `HloSharding` for the shardings of one device: replicated, manual, unknown, unreduced; tiles raise)
 - `native/` jaxlib-wasm: jaxlib 0.12.2's host-side C++ and XLA's files at the commit JAX pins, mostly unchanged,
   `module.cc`, stand-in headers, `setup_toolchain.sh` / `build.sh` (Pyodide 314.0.8) and a smoke test in `native/test/`.
   Every change to a copied source must be listed in `native/README.md`.
@@ -37,7 +38,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Do not use jax2onnx. Each primitive is lowered by jaxodide, with XLA's operation semantics as the specification.
   Where jaxodide's results differ (subnormals, transcendental functions), measure the difference and document it.
 - Prefer compiling more of jaxlib's own C++ over writing a Python stand-in, when it does not pull in XLA.
-- Reach every private JAX function or registry through one place, so that a new JAX release is a list to check.
+- Reach every private JAX function or registry through one place, so that a new JAX release is a list to check:
+  add it to `INTERNALS` in `_jax_internals.py` and use `_jax_internals.get`, never `import jax._src...` elsewhere.
 
 ## Naming
 - Use descriptive names (`value`, `dtype`, `closed_jaxpr`, `replacements`), not shorthand (`x`, `dt`, `cj`).

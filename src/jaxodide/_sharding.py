@@ -18,6 +18,7 @@ import enum
 from collections.abc import Sequence
 from typing import Any, NoReturn
 
+from . import _jax_internals
 from ._client import DeviceList, JaxRuntimeError, needs_xla
 
 
@@ -228,9 +229,7 @@ class NamedSharding(Sharding):
             raise ValueError(f"Got invalid memory kind: {memory_kind}. Valid memory kinds are: "
                              f"{', '.join(_VALID_MEMORY_KINDS)}")
         self.__memory_kind = memory_kind
-        from jax._src.named_sharding import check_pspec  # noqa: PLC0415  (jax imports this module's classes)
-
-        check_pspec(mesh, spec)
+        _jax_internals.get("check_pspec")(mesh, spec)
 
     @property
     def mesh(self) -> Any:

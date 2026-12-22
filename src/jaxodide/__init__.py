@@ -21,7 +21,7 @@ import sys
 from types import ModuleType
 from typing import Any
 
-from . import _jaxlib, _stub
+from . import _jax_internals, _jaxlib, _stub
 
 __all__ = ["JAXLIB_VERSION", "install"]
 
@@ -49,4 +49,5 @@ def install(native: Any = None) -> ModuleType:
 
     if jax.__version__ != JAXLIB_VERSION:
         raise ImportError(f"jaxodide supports jax {JAXLIB_VERSION} only, but jax {jax.__version__} is installed")
+    _jax_internals.check(jax.__version__)
     return jax
