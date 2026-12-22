@@ -6,7 +6,8 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 # JAX requires the exact jaxlib it was released with, and jaxlib-wasm (native/) follows jaxlib 0.12.2.
-dependencies = ["numpy", "jax==0.12.2"]
+# Models run on onnxruntime in CPython and on onnxruntime-web (the same release, 1.31.1) in Pyodide.
+dependencies = ["numpy", "jax==0.12.2", "onnxruntime==1.31.1; sys_platform != 'emscripten'"]
 
 [project.optional-dependencies]
 # jaxlib's own compiled modules stand in for the WebAssembly build in the CPython tests.
@@ -27,8 +28,8 @@ artifacts = ["src/jaxodide/_native.*.so"]
 testpaths = ["tests"]
 
 [tool.ty.analysis]
-# jaxodide._native exists only as a WebAssembly build; jaxlib's compiled modules have no type stubs.
-allowed-unresolved-imports = ["jaxodide._native", "jaxlib.**", "native_from_jaxlib"]
+# jaxodide._native and pyodide exist only in Pyodide; jaxlib's compiled modules have no type stubs.
+allowed-unresolved-imports = ["jaxodide._native", "jaxlib.**", "native_from_jaxlib", "pyodide.**"]
 
 [tool.ty.environment]
 # The harness of the target set is imported by its tests from tests/target/.

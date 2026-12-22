@@ -13,6 +13,7 @@ import subprocess
 
 import pytest
 from test_jaxodide import ARRAY_NEEDS_COMPUTING, NEEDS_COMPUTING, _run
+from test_runtime import check_round_trips
 
 TESTS = pathlib.Path(__file__).parent
 WEB = TESTS / "web"
@@ -20,7 +21,8 @@ ROOT = TESTS.parent
 NATIVE = list((ROOT / "src" / "jaxodide").glob("_native.*wasm32-emscripten.so"))
 ML_DTYPES = list((ROOT / "native" / "dist").glob("ml_dtypes-*.whl"))
 _MISSING = (shutil.which("node") is None or shutil.which("uv") is None
-            or not (WEB / "node_modules" / "pyodide").exists() or not NATIVE or not ML_DTYPES)
+            or not (WEB / "node_modules" / "pyodide").exists() or not (WEB / "node_modules" / "onnxruntime-web").exists()
+            or not NATIVE or not ML_DTYPES)
 if _MISSING and os.environ.get("JAXODIDE_REQUIRE_PYODIDE"):  # set in CI, where a skip would hide a broken setup
     raise RuntimeError("Node.js, uv, tests/web/node_modules, the WebAssembly extension or the ml_dtypes wheel is "
                        "missing")
@@ -153,3 +155,9 @@ def test_arrays_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
         assert platform_neutral(got[name]) == platform_neutral(expected[name]), name
     for name in ARRAY_NEEDS_COMPUTING:
         assert got[name].startswith("builtins.NotImplementedError: "), got[name]
+
+
+def test_every_dtype_round_trips_on_onnxruntime_web(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "runtime_cases.py")
+    check_round_trips(got)
+    assert got == _run("runtime_cases.py", stand_in=True)  # the same bytes as onnxruntime gives

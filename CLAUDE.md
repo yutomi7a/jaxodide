@@ -27,7 +27,9 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   `_array.py` (the C++ part of JAX's `ArrayImpl` over a NumPy array, and the jaxlib functions that make arrays),
   `_jax_internals.py` (every private JAX object jaxodide uses, `INTERNALS`, reached with `get` and checked at
   `install()`), `_sharding.py` (jaxlib's sharding classes, onto which JAX moves its own methods, and XLA's
-  `HloSharding` for the shardings of one device: replicated, manual, unknown, unreduced; tiles raise)
+  `HloSharding` for the shardings of one device: replicated, manual, unknown, unreduced; tiles raise),
+  `_onnx.py` / `_runtime.py` (jaxort's ONNX writer and runtime, copied at jaxort 0f303614: opset 26, onnxruntime and
+  onnxruntime-web 1.31.1; models take and give only the dtypes in `_runtime.FEED_DTYPES`, no bfloat16, no complex)
 - `native/` jaxlib-wasm: jaxlib 0.12.2's host-side C++ and XLA's files at the commit JAX pins, mostly unchanged,
   `module.cc`, stand-in headers, `setup_toolchain.sh` / `build.sh` (Pyodide 314.0.8) and a smoke test in `native/test/`.
   Every change to a copied source must be listed in `native/README.md`.
@@ -81,13 +83,15 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Before a long run, time one short run and estimate the whole. Output under `/tmp` is lost on a restart.
 - Measure memory (RSS) in a fresh process: after other tests, memory the allocator keeps counts as growth.
   Compare speeds by alternating the variants, at least 5 runs each, and report the median and the range.
-- CPython: `uv run --extra test pytest -q tests/test_jaxodide.py tests/test_target.py`, which runs each script in
-  `tests/cases/` on real JAX and on jaxodide in subprocesses and compares the results, and tests the harness.
+- CPython: `uv run --extra test pytest -q tests/test_jaxodide.py tests/test_target.py tests/test_runtime.py`, which
+  runs each script in `tests/cases/` on real JAX and on jaxodide in subprocesses and compares the results, and tests
+  the harness and the ONNX runtime.
   Type check: `uv run --extra test --with ty==1.5.0 ty check`.
 - jaxlib-wasm: once `bash native/setup_toolchain.sh`, then `bash native/build.sh` after any change in `native/`, and
   the smoke test `(cd native/test && npm install && node smoke.mjs)`. `bash native/build_ml_dtypes.sh` builds the
   ml_dtypes 0.7 wheel that JAX 0.12.2 needs in Pyodide (into `native/dist/`).
-- Pyodide: after building both, `(cd tests/web && pnpm install)` and
+- Pyodide: after building both, `(cd tests/web && pnpm install)` (Pyodide and onnxruntime-web, which `run.mjs` serves
+  on a local port because Node.js cannot fetch file: URLs) and
   `uv run --extra test pytest -q tests/test_pyodide.py`, which runs the same scripts in Pyodide 314 and compares them
   with JAX in CPython. It is skipped when something is missing; set `JAXODIDE_REQUIRE_PYODIDE=1` to make that an error.
   Pyodide is 32-bit, so NumPy integers that JAX's own code puts into jaxprs print as `np.int32(...)` there; the
