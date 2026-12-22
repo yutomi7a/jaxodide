@@ -1,0 +1,91 @@
+"""jaxodide in Pyodide 314 with its WebAssembly extension, compared with JAX 0.12.2 on jaxlib in CPython.
+
+Needs Node.js 22 or newer, `pnpm install` in tests/web, the extension built by native/build.sh (it goes into
+src/jaxodide/, so the wheel built here contains it) and the ml_dtypes wheel built by native/build_ml_dtypes.sh.
+Skipped otherwise; set JAXODIDE_REQUIRE_PYODIDE=1 to make that an error. Pyodide installs JAX from PyPI.
+"""
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+
+import pytest
+from test_jaxodide import _run
+
+TESTS = pathlib.Path(__file__).parent
+WEB = TESTS / "web"
+ROOT = TESTS.parent
+NATIVE = list((ROOT / "src" / "jaxodide").glob("_native.*wasm32-emscripten.so"))
+ML_DTYPES = list((ROOT / "native" / "dist").glob("ml_dtypes-*.whl"))
+_MISSING = (shutil.which("node") is None or shutil.which("uv") is None
+            or not (WEB / "node_modules" / "pyodide").exists() or not NATIVE or not ML_DTYPES)
+if _MISSING and os.environ.get("JAXODIDE_REQUIRE_PYODIDE"):  # set in CI, where a skip would hide a broken setup
+    raise RuntimeError("Node.js, uv, tests/web/node_modules, the WebAssembly extension or the ml_dtypes wheel is "
+                       "missing")
+pytestmark = pytest.mark.skipif(
+    _MISSING, reason="Node.js, uv, tests/web/node_modules, the WebAssembly extension (native/build.sh) or the "
+                     "ml_dtypes wheel (native/build_ml_dtypes.sh) is missing",
+)
+
+
+def _jspi_flags() -> list[str]:
+    """Node.js 22 needs a flag to enable JSPI; newer versions reject it as an unknown option."""
+    flag = "--experimental-wasm-jspi"
+    accepted = subprocess.run(["node", flag, "-e", ""], capture_output=True, check=False).returncode == 0
+    return [flag] if accepted else []
+
+
+@pytest.fixture(scope="module")
+def wheels(tmp_path_factory: pytest.TempPathFactory) -> tuple[pathlib.Path, pathlib.Path]:
+    output = tmp_path_factory.mktemp("wheels")
+    subprocess.run(["uv", "build", "-q", "--wheel", "-o", str(output), str(ROOT)], check=True)
+    return ML_DTYPES[0], next(output.glob("jaxodide-*.whl"))
+
+
+def _run_web(wheels: tuple[pathlib.Path, pathlib.Path], script: str) -> tuple[dict, str]:
+    """Run a script of tests/cases in Pyodide; return its JSON result and the runner's stderr."""
+    process = subprocess.run(  # noqa: PLW1510  (returncode is asserted below)
+        ["node", *_jspi_flags(), str(WEB / "run.mjs"), *map(str, wheels), str(TESTS / "cases" / script)],
+        capture_output=True, text=True, timeout=900,
+    )
+    assert process.returncode == 0, process.stderr[-3000:]
+    assert "jaxlib is StubModule" in process.stderr
+    return json.loads(process.stdout.strip().splitlines()[-1]), process.stderr
+
+
+def platform_neutral(jaxpr_text: str) -> str:
+    """The jaxpr text with NumPy's integer scalars of either width written alike.
+
+    Pyodide is a 32-bit platform, where NumPy's default integer is int32. JAX's own code computes some parameters
+    with NumPy (vmap's axes, through np.arange and np.delete), so in Pyodide they print as `np.int32(1)` where 64-bit
+    CPython prints `np.int64(1)`. The jaxprs mean the same; everything else must be equal.
+    """
+    return re.sub(r"np\.int(?:32|64)\(", "np.int(", jaxpr_text)
+
+
+@pytest.fixture(scope="module")
+def traced_in_pyodide(wheels: tuple[pathlib.Path, pathlib.Path]) -> tuple[dict, str]:
+    return _run_web(wheels, "trace_cases.py")
+
+
+# Cases where jaxodide raises JAX's exception type with a message of its own (see test_jaxodide.py).
+_OWN_MESSAGES = ("static_traced", "static_unhashable")
+
+
+def test_jaxprs_match_jax(traced_in_pyodide: tuple[dict, str]) -> None:
+    got, _ = traced_in_pyodide
+    expected = _run("trace_cases.py", stand_in=False)
+    assert got.keys() == expected.keys()
+    for name in expected.keys() - set(_OWN_MESSAGES):
+        assert platform_neutral(got[name]) == platform_neutral(expected[name]), name
+    for name in _OWN_MESSAGES:
+        assert expected[name].startswith("ValueError: ")
+        assert got[name].startswith("ValueError: ") and "hashable" in got[name], got[name]
+
+
+def test_platform_neutral_keeps_other_differences() -> None:
+    assert platform_neutral("axes=(np.int32(1),)") == platform_neutral("axes=(np.int64(1),)")
+    assert platform_neutral("axes=(np.int32(1),)") != platform_neutral("axes=(np.int64(2),)")
+    assert platform_neutral("a:i32[]") != platform_neutral("a:i64[]")  # dtypes of values are not affected

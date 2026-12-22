@@ -1,3 +1,4 @@
 # The WebAssembly extension built by native/build.sh
 *.so
 __pycache__/
+tests/web/node_modules/
