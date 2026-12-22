@@ -7,7 +7,7 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 
 ## Status
 - Started again from scratch on 2026-12-22, from jaxort and jaxlib-wasm only. Milestone 1 is in progress: tracing
-  works on JAX 0.12.2 in CPython; computing is not implemented.
+  works on JAX 0.12.2 in CPython and Pyodide, with one host CPU device; computing is not implemented.
 - The design is ADR 0001 (`docs/decisions/0001-real-jax-with-own-lowering.md`), accepted on 2026-12-22: the target
   (JAX's documentation examples), the JAX release, the opset, eager in NumPy, one host CPU device, constants as inputs,
   callbacks on the eager path, copying jaxort's writer and runtime, the runtime rules and the milestones. Follow it;
@@ -21,7 +21,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 
 ## Layout
 - `src/jaxodide/` `__init__.py` (`install(native=None)`), `_stub.py` (import hook, placeholders for jaxlib names),
-  `_jaxlib.py` (stand-ins and `replacements(native)`, the map from `(module, name)` to what the stubs serve)
+  `_jaxlib.py` (stand-ins and `replacements(native)`, the map from `(module, name)` to what the stubs serve),
+  `_client.py` (the XLA client with one host CPU device: `Client`, `Device`, `Memory`, `DeviceList`)
 - `native/` jaxlib-wasm: jaxlib 0.12.2's host-side C++ and XLA's files at the commit JAX pins, mostly unchanged,
   `module.cc`, stand-in headers, `setup_toolchain.sh` / `build.sh` (Pyodide 314.0.8) and a smoke test in `native/test/`.
   Every change to a copied source must be listed in `native/README.md`.

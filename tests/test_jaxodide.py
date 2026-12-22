@@ -56,6 +56,32 @@ def test_unhashable_static_argument_raises_like_jax(traced, case):
         assert "hashable" in results[case]
 
 
+@pytest.fixture(scope="module")
+def device_answers():
+    return _run("device_cases.py", stand_in=False), _run("device_cases.py", stand_in=True)
+
+
+def test_devices_match_jax(device_answers):
+    expected, got = device_answers
+    assert got.keys() == expected.keys()
+    for name in expected.keys() - {"lower"}:
+        assert got[name] == expected[name], name
+    assert expected["devices"] == "[CpuDevice(id=0)]"
+
+
+def test_lowering_raises(device_answers):
+    expected, got = device_answers
+    assert expected["lower"].startswith("'module @jit__lambda")
+    assert got["lower"].startswith("builtins.NotImplementedError: Lowering to StableHLO is not available in jaxodide")
+
+
+def test_more_than_one_cpu_device_raises():
+    code = (_INSTALL + "import jax\njax.config.update('jax_num_cpu_devices', 2)\n"
+            "try:\n    jax.devices()\nexcept RuntimeError as e:\n    print(e)")
+    process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert "jaxodide presents one host CPU device; jax_num_cpu_devices=2 is not supported" in process.stdout
+
+
 class _Incomparable:
     def __hash__(self):
         return 0

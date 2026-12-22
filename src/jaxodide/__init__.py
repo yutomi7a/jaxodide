@@ -7,7 +7,8 @@ for jaxlib in front of the import system, so that `import jax` loads the real JA
 
 - jaxlib's own host-side C++ code (pytree, config, utils, weakref_lru_cache, pretty printer, canonicalize_value,
   bytes_dtype), compiled to WebAssembly as the `jaxodide._native` extension (built from `native/`), and
-- Python stand-ins for the parts of jaxlib that JAX needs while tracing (see `_jaxlib.py`).
+- Python stand-ins for the parts of jaxlib that JAX needs while tracing (see `_jaxlib.py`), and an XLA client with
+  one host CPU device (`_client.py`).
 
 Tracing works as in JAX (`jax.make_jaxpr`, `jax.grad`, `jax.vmap`, ...), because it is JAX's own code. Computing is
 not implemented yet. Only one JAX release is supported (see `JAXLIB_VERSION`), since JAX requires the exact jaxlib

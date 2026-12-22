@@ -10,7 +10,8 @@ onnxruntime-web.
 ## Status
 
 Early work. Tracing works (`jax.make_jaxpr`, `jax.grad`, `jax.vmap`, ...), in CPython and in Pyodide 314, where
-`jaxodide.install()` takes about 4 seconds (the budget is 5); computing does not yet. The design is
+`jaxodide.install()` takes about 4 seconds (the budget is 5), and `jax.devices()` gives one host CPU device as on a
+CPU; computing does not yet. The design is
 [ADR 0001](docs/decisions/0001-real-jax-with-own-lowering.md).
 
 ## How it works
@@ -20,8 +21,9 @@ on top of:
 
 - `jaxodide._native`: jaxlib's own host-side C++ (pytrees, configuration state, caches, the pretty printer, value
   canonicalization, `bytes_dtype`), compiled to a Pyodide extension of about 1.5 MB. See [`native/`](native/README.md).
-- Python stand-ins for the rest of what JAX needs while tracing (`jit`/`pjit`, `Array`, tracebacks); everything that
-  needs XLA is a placeholder.
+- Python stand-ins for the rest of what JAX needs while tracing (`jit`/`pjit`, `Array`, tracebacks), and an XLA
+  client with one host CPU device and its memories; everything that needs XLA is a placeholder, and lowering to
+  StableHLO raises.
 
 In Pyodide, JAX 0.12.2 needs ml_dtypes 0.7, which Pyodide 314 does not ship yet: install the wheel that
 `native/build_ml_dtypes.sh` builds together with jaxodide's own wheel, then `jax` and `opt_einsum` without

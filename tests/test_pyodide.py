@@ -133,3 +133,12 @@ def test_platform_neutral_keeps_other_differences() -> None:
     assert platform_neutral("axes=(np.int32(1),)") == platform_neutral("axes=(np.int64(1),)")
     assert platform_neutral("axes=(np.int32(1),)") != platform_neutral("axes=(np.int64(2),)")
     assert platform_neutral("a:i32[]") != platform_neutral("a:i64[]")  # dtypes of values are not affected
+
+
+def test_devices_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "device_cases.py")
+    expected = _run("device_cases.py", stand_in=False)
+    assert got.keys() == expected.keys()
+    for name in expected.keys() - {"lower"}:
+        assert got[name] == expected[name], name
+    assert got["lower"].startswith("builtins.NotImplementedError: Lowering to StableHLO is not available in jaxodide")

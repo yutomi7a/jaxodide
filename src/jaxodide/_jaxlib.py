@@ -8,9 +8,9 @@ Two kinds of replacement:
   which traces and then calls `pjit._pjit_call_impl_python`), `Array` (only as an `isinstance` target for tracers),
   partition specs, and tracebacks.
 
-Every other jaxlib name is a placeholder from `_stub.py`. Device-side classes (shardings, `ArrayImpl`) are `None`,
-which JAX's own code accepts. The functions that create XLA clients raise, so that `jax.devices()` and everything else
-that needs a backend fail with JAX's "Unable to initialize backend" error instead of getting a placeholder client.
+The XLA client is a stand-in with one host CPU device (`_client.py`); the factories of other clients raise, which
+JAX takes as a platform that is not available. Every other jaxlib name is a placeholder from `_stub.py`. Shardings
+and `ArrayImpl` are `None`, so that JAX uses its own Python classes for them.
 """
 from __future__ import annotations
 
@@ -18,8 +18,9 @@ import dataclasses
 import sys
 import types
 from collections.abc import Callable, Sequence
-from typing import Any, NoReturn
+from typing import Any
 
+from . import _client
 # The jaxlib release that the replacements follow. JAX requires exactly this jaxlib version.
 JAXLIB_VERSION = "0.12.2"
 # jaxlib's extension version (`jaxlib.xla_client._version`); JAX switches some code paths on it.
@@ -235,19 +236,8 @@ class Traceback:
         return []
 
 
-# The jaxlib functions JAX calls to create a backend (`xla_bridge`): there is no XLA client to create.
-CLIENT_FACTORIES = (("jaxlib.xla_client", "make_cpu_client"), ("jaxlib.xla_client", "make_c_api_client"),
-                    ("jaxlib._jax", "get_c_api_client"))
-
-
-def _needs_xla(name: str) -> Callable[..., NoReturn]:
-    """A stand-in for the jaxlib function `name` that raises: it needs XLA."""
-
-    def needs_xla(*args: Any, **kwargs: Any) -> NoReturn:
-        raise NotImplementedError(f"{name} is not available in jaxodide: it is part of jaxlib that needs XLA")
-
-    needs_xla.__qualname__ = needs_xla.__name__ = name.rpartition(".")[2]
-    return needs_xla
+# The jaxlib functions that create the clients of plugins (GPU, TPU and others): there is no XLA to create them with.
+PLUGIN_CLIENT_FACTORIES = (("jaxlib.xla_client", "make_c_api_client"), ("jaxlib._jax", "get_c_api_client"))
 
 
 def replacements(native: Any) -> dict[tuple[str, str], Any]:
@@ -297,6 +287,11 @@ def replacements(native: Any) -> dict[tuple[str, str], Any]:
     # Device-side classes: JAX checks `isinstance(x, Sharding)` etc. only when they are classes.
     for name in ("Sharding", "SingleDeviceSharding", "GSPMDSharding", "NamedSharding", "ArrayImpl"):
         result[("jaxlib.xla_client", name)] = None
-    for module_name, name in CLIENT_FACTORIES:
-        result[(module_name, name)] = _needs_xla(f"{module_name}.{name}")
+    for module_name in ("jaxlib._jax", "jaxlib.xla_client"):
+        for name in ("Client", "Device", "Memory", "DeviceList", "JaxRuntimeError"):
+            result[(module_name, name)] = getattr(_client, name)
+    result[("jaxlib.xla_client", "make_cpu_client")] = _client.make_cpu_client
+    result[("jaxlib.mlir.ir", "Context")] = _client.MlirContext
+    for module_name, name in PLUGIN_CLIENT_FACTORIES:
+        result[(module_name, name)] = _client.needs_xla(f"{module_name}.{name}")
     return result
