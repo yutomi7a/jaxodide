@@ -1,8 +1,8 @@
-# Smoke test of jaxodide._native in Pyodide: each of the 6 submodules is loaded and does real work.
+# Smoke test of jaxodide._native in Pyodide: each of the 7 submodules is loaded and does real work.
 import numpy as np
 import jaxodide._native as N
 
-out = [f"submodules: {', '.join(k for k in ('pytree', 'config', 'utils', 'weakref_lru_cache', 'pretty_printer', 'canonicalize') if hasattr(N, k))}"]
+out = [f"submodules: {', '.join(k for k in ('pytree', 'config', 'utils', 'weakref_lru_cache', 'pretty_printer', 'canonicalize', 'dtypes') if hasattr(N, k))}"]
 
 # pytree
 reg = N.pytree.default_registry()
@@ -50,4 +50,9 @@ try:
     C.canonicalize_value("s")
 except InvalidInput as e:
     out.append(f"canonicalize error: {e}")
+# dtypes: jaxlib's experimental raw-bytes dtype, a real NumPy dtype
+bytes_dtype = N.dtypes.bytes_dtype
+array = np.zeros(2, dtype=bytes_dtype)
+out.append(f"dtypes: {type(bytes_dtype).__name__} is np.dtype: {isinstance(bytes_dtype, np.dtype)}, "
+           f"array of {array.shape[0]} with dtype {array.dtype}")
 print("\n".join(out))

@@ -16,6 +16,7 @@ This is an unofficial build, not affiliated with or endorsed by Google or the JA
 | `weakref_lru_cache` | `jaxlib/weakref_lru_cache*.cc` | `jaxlib.weakref_lru_cache` |
 | `pretty_printer` | `jaxlib/_pretty_printer.cc` | `jaxlib._pretty_printer` |
 | `canonicalize` | the canonicalize_value part of `jaxlib/py_values.cc` | `jaxlib._jax.canonicalize_value` and its setters |
+| `dtypes` | `xla/python/bytes_dtype.cc` (`ExportBytesDType`, as `jaxlib/jax.cc` calls it) | `jaxlib._jax.bytes_dtype` |
 
 The module is about 1.5 MB. It targets Pyodide 314.0.8 (Python 3.14, Emscripten 5.0.3); marimo's WebAssembly
 notebooks use Pyodide 314 too.
@@ -52,7 +53,7 @@ JAX release, take both from that release: jaxlib's files from its tag, XLA's fro
 | `pytree.cc` | The two protobuf serialization functions and their bindings are removed |
 | `utils.cc`, `weakref_lru_cache_module.cc`, `_pretty_printer.cc` | `NB_MODULE(name, m)` becomes a plain function that fills a submodule (one line each) |
 | `canonicalize_value.cc` / `.h` (new) | Lines 107-124, 1019-1180 and 1590-1652 of `py_values.cc` and the matching declarations of `py_values.h`, as they are. The includes are cut down to what this part uses (adding `nanobind/stl/string.h`, which `py_values.cc` got through other headers), and `InitCanonicalizeValueHandlers` does not register `PyArray`, which needs XLA |
-| `module.cc` (new) | Puts the submodules together. The canonicalize bindings are copied from `jaxlib/jax.cc` and `jaxlib/jax_jit.cc` |
+| `module.cc` (new) | Puts the submodules together. The canonicalize bindings are copied from `jaxlib/jax.cc` and `jaxlib/jax_jit.cc`; the `dtypes` submodule is filled by `xla::ExportBytesDType`, as `jax.cc` fills `_jax` |
 | Stand-in headers (new) | `jaxlib/pytree.pb.h` (a forward declaration), `xla/pjrt/exceptions.h` (`XlaRuntimeError` only), `tsl/profiler/lib/traceme.h` (a no-op `TraceMe`), `tsl/platform/platform.h` (empty) |
 
 The jaxlib and XLA sources are under the Apache License 2.0, as stated at the top of each file, like the rest of

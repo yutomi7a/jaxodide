@@ -6,6 +6,7 @@
 #include "jaxlib/config.h"
 #include "jaxlib/nb_class_ptr.h"
 #include "jaxlib/pytree.h"
+#include "xla/python/bytes_dtype.h"
 #include "xla/tsl/python/lib/core/numpy.h"
 
 namespace nb = nanobind;
@@ -63,4 +64,7 @@ NB_MODULE(_native, m) {
   jax::BuildPrettyPrinterWasm(p);
   nanobind::module_ c = m.def_submodule("canonicalize");
   BuildCanonicalizeSubmodule(c);
+  // jaxlib/jax.cc puts bytes_dtype on _jax with the same call.
+  nanobind::module_ d = m.def_submodule("dtypes");
+  xla::ExportBytesDType(d);
 }
