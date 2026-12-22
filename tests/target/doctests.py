@@ -2,8 +2,9 @@
 
 Usage: python doctests.py [name prefix ...]
 
-Each public function and class of those modules and their public submodules is one doctest, named by where it is
-found first (`jax.numpy.linalg.norm`); an object found under several names counts once. It passes when all its
+Each public function and class that JAX defines in those modules and their public submodules is one doctest, named
+by where it is found first (`jax.numpy.linalg.norm`); an object found under several names counts once. Objects that
+jax.numpy re-exports from NumPy or ml_dtypes (`jnp.save`, `jnp.finfo`) are left out, as JAX's CI leaves them out. It passes when all its
 examples print what they show. The examples run as JAX's documentation CI runs them (`pytest --doctest-modules` with
 JAX's conftest.py and pyproject.toml): in the globals of the module that defines the object, with `jax`, `lax`, `jnp`
 and `np` added, and with the options NUMBER and NORMALIZE_WHITESPACE. The standard library's doctest has no NUMBER,
@@ -91,7 +92,9 @@ def doctests() -> list[doctest.DocTest]:
                 continue
             seen.add(id(value))
             defining = inspect.getmodule(value)
-            globs = {**(vars(defining) if defining else {}), **namespace}
+            if defining is None or defining.__name__.split(".")[0] != "jax":
+                continue  # NumPy's and ml_dtypes' own objects that jax.numpy re-exports (jnp.save, jnp.finfo)
+            globs = {**vars(defining), **namespace}
             try:
                 found = finder.find(value, f"{module.__name__}.{name}", globs=globs)
             except ValueError:  # an object whose source lines cannot be found

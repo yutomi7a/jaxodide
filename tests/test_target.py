@@ -57,3 +57,10 @@ def test_pages_compare_apart_from_object_addresses():
     cell = {"output": "<object object at 0x7f83d2d24ee0>\n", "error": "", "raises": False}
     assert run.first_difference([cell], [{**cell, "output": "<object object at 0x7fae6f324ee0>\n"}]) is None
     assert run.first_difference([cell], [{**cell, "output": "other\n"}]) is not None
+
+
+def test_doctests_are_those_jax_defines():
+    names = {test.name for test in doctests.doctests()}
+    assert "jax.numpy.ndarray.at" in names  # a property of jax.Array
+    assert "jax.numpy.linalg.norm" in names
+    assert not {"jax.numpy.save", "jax.numpy.finfo", "jax.numpy.dtype"} & names  # NumPy's and ml_dtypes' own
