@@ -40,9 +40,9 @@ Its back end, jax2onnx, was the problem (all measured on 2026-12-22, Pyodide 314
   trig, exp/log, convolution); 13 more in special functions, 18 in linear algebra and 16 in random. Parallel (36),
   cuDNN (11), state, export and the like are outside the scope. The previous jaxodide's test cases and memo's RSA
   model bind 75 distinct primitives (including jit, scan, while, cond, custom_jvp_call and the random primitives).
-- Floating point: XLA on CPU flushes subnormals to zero, as inputs and results; onnxruntime and NumPy keep them.
-  `exp`, `log`, `sin`, `tanh` differ from XLA by 1 to 43 ulp on 7-16% of float32 inputs. NumPy and onnxruntime agree
-  bit for bit on add, sub, mul, div, max and sqrt (20,008 inputs, subnormals included), not on exp, log, sin, tanh or pow.
+- Floating point: XLA on CPU flushes subnormals to zero, as inputs and results; onnxruntime and NumPy keep them. `exp`,
+  `log`, `sin`, `tanh` differ from XLA by 1 to 43 ulp on 7-16% of float32 inputs. NumPy and onnxruntime agree bit for
+  bit on add, sub, mul, div, max and sqrt (20,008 inputs, subnormals included), not on exp, log, sin, tanh or pow.
 - Speed: in Pyodide, a 512x512 `tanh(m @ m) @ m` took 23 ms on onnxruntime-web and 684 ms in NumPy; one call to
   onnxruntime-web costs about 0.3 ms however small. Against CPython's onnxruntime on one thread, onnxruntime-web was
   3-4 times slower on heavy work and 7-19 times on elementwise work (jaxort, onnxruntime-web 1.23.2).
@@ -74,43 +74,50 @@ What the target implies for the rest of this ADR:
 - Decided on 2026-12-22: jaxodide presents one host CPU device, as JAX does on a CPU (see decision 1). The examples use
   the device APIs: `jax.devices()` (2 tutorial pages in `201`, 9 in `notebooks`), `x.devices()`, `x.sharding` (1 page in
   `101`, 4 in `201`, 11 in `notebooks`) and `jax.device_put` (7 and 9).
-
-To be confirmed:
-
-- The order of work (decision 4) follows the failures in this set rather than the 75 primitives of the previous test
-  cases, and milestone 3 is measured on it rather than on memo's models.
-- Arrays print as JAX prints them (`Array([1., 2.], dtype=float32)`), since doctests compare output; this includes
-  the values that `jax.debug.print` formats.
+- Decided on 2026-12-22: the order of work (decision 4) follows the failures in this set, and the milestones are
+  measured on it.
+- Decided on 2026-12-22: arrays print as JAX prints them (`Array([1., 2.], dtype=float32)`), since doctests compare
+  output; this includes the values that `jax.debug.print` formats.
 
 ## Decision (proposed)
 
-1. **Front end.** The real `jax` package, unchanged, in its latest release (decided on 2026-12-22): 0.12.2, released
-   on 2026-12-21. jaxlib's host-side code must match JAX's release exactly, so jaxlib-wasm is rebuilt from the
+1. **Front end.** The real `jax` package, unchanged, in its latest release (decided on 2026-12-22): 0.12.2, released on
+   2026-12-21. jaxlib's host-side code must match JAX's release exactly, so jaxlib-wasm is rebuilt from the
    `jax-v0.12.2` sources (the previous attempt's are 0.12.1), and jaxodide moves to each new release of JAX in the same
-   way. jaxlib is replaced as in the previous attempt: the import hook and placeholders, jaxlib-wasm (jaxlib's host-side C++ built for Pyodide) and
-   Python stand-ins. These parts are carried over from `jaxodide-jax2onnx` with its fixes (the array type is registered
-   for `add_any`; weak references). Unlike there, where the factories of XLA clients raised, jaxodide presents one host
-   CPU device, as JAX does on a CPU, so that `jax.devices()`, `x.devices()` and `x.sharding` give what the documentation
-   shows (decided on 2026-12-22). What only a real XLA client can do (lowering to StableHLO, compiling) still raises.
+   way. jaxlib is replaced as in the previous attempt: the import hook and placeholders, jaxlib-wasm (jaxlib's host-side
+   C++ built for Pyodide) and Python stand-ins. These parts are carried over from `jaxodide-jax2onnx` with its fixes
+   (the array type is registered for `add_any`; weak references). Unlike there, where the factories of XLA clients
+   raised, jaxodide presents one host CPU device, as JAX does on a CPU, so that `jax.devices()`, `x.devices()` and
+   `x.sharding` give what the documentation shows (decided on 2026-12-22). What only a real XLA client can do (lowering
+   to StableHLO, compiling) still raises.
 2. **One place for JAX internals.** Every private JAX function or registry jaxodide replaces or uses is reached
-   through one module that checks them at `install()` and names what moved, so that moving to a new JAX release is a
-   list to work through.
+   through one module. At `install()` it checks that each of them exists and is the kind of object expected (a
+   function, a dict, a class) and raises one error that lists every one that is missing or changed, so that moving to
+   a new JAX release is a list to work through. It does not test behaviour; the tests do.
 3. **Lowering.** A table from primitive to a lowering function that emits ONNX nodes directly, equation by equation,
-   with no intermediate array API. The specification is XLA's operation semantics; where jaxodide differs (subnormals,
-   transcendental functions), the difference is measured and documented. jaxodide lowers the jaxprs inside higher-order
-   primitives itself: `jit` and custom derivative calls are inlined, `scan` / `while` become ONNX Loop, `cond` becomes
-   If (or Where when every branch is cheap). Typed PRNG keys cross models as their uint32 data, and `threefry2x32` is
-   lowered from uint32 operations (jaxort already computes it bit-exactly). Models use ONNX opset 26 (decided on
-   2026-12-22): `bitcast_convert_type`, which JAX's float samplers use, needs BitCast from that opset, and
-   onnxruntime-web 1.31.1 runs it. The copied writer moves from opset 18 to 26 and gains the dtypes JAX uses (float16,
-   bfloat16, int16, uint16, uint64, complex), each checked in onnxruntime and onnxruntime-web. The constants of a closed
-   jaxpr (its `consts`) become inputs of the model and are passed on every call, while the literals inside equations
-   stay in the graph (decided on 2026-12-22). Embedded as initializers, a large constant such as a closed-over weight
-   matrix would be copied into the bytes of every model that uses it, hashed whenever its session is looked up
-   (sessions are keyed by a hash of the model bytes) and kept alive by every such session; as an input it stays the
-   one array that JAX's jaxpr holds.
-4. **Order of work.** The 75 primitives above first, ordered by use; then the rest of lax proper, special functions,
-   random and linear algebra as programs need them. JAX's own tests measure coverage.
+   with no intermediate array API. The specification is the StableHLO specification together with JAX's own lowering
+   rule for each primitive; where jaxodide differs (subnormals, transcendental functions), the difference is measured
+   and documented. Many primitives JAX lowers not to one StableHLO operation but by tracing a Python function made of
+   simpler primitives (`mlir.lower_fun` in JAX 0.12.2: `random_bits` and `threefry2x32`, `lgamma`, `digamma`, `igamma`,
+   the cumulative reductions, and `erf_inv` on some platforms). Where JAX does so, jaxodide uses the same decomposition,
+   so that only the simpler primitives need an ONNX lowering and the results follow JAX's own algorithms; how those
+   functions can be reached is to be found out in milestone 2 (decided on 2026-12-22). jaxodide lowers the jaxprs inside
+   higher-order primitives itself: `jit` and custom derivative calls are inlined, `scan` / `while` become ONNX Loop, and
+   `cond` becomes If (decided on 2026-12-22). Evaluating every branch and selecting with Where, as jaxort does, would
+   run branches on inputs they are not meant for (a branch guarding against a negative input still computes its NaN,
+   which then spoils gradients); Where is considered only where a measurement shows If to be too slow. Typed PRNG keys
+   cross models as their uint32 data, and `threefry2x32` is lowered from uint32 operations (jaxort already computes it
+   bit-exactly). Models use ONNX opset 26 (decided on 2026-12-22): `bitcast_convert_type`, which JAX's float samplers
+   use, needs BitCast from that opset, and onnxruntime-web 1.31.1 runs it. The copied writer moves from opset 18 to 26
+   and gains the dtypes JAX uses (float16, bfloat16, int16, uint16, uint64, complex), each checked in onnxruntime and
+   onnxruntime-web. The constants of a closed jaxpr (its `consts`) become inputs of the model and are passed on every
+   call, while the literals inside equations stay in the graph (decided on 2026-12-22). Embedded as initializers, a
+   large constant such as a closed-over weight matrix would be copied into the bytes of every model that uses it, hashed
+   whenever its session is looked up (sessions are keyed by a hash of the model bytes) and kept alive by every such
+   session; as an input it stays the one array that JAX's jaxpr holds.
+4. **Order of work.** By the failures in the target set (the doctests and tutorial cells, see "Target"), then by JAX's
+   own test files (decided on 2026-12-22). The 75 primitives of the previous attempt's test cases are only a first
+   estimate of where to start.
 5. **Execution.** A jitted function is one ONNX model per closed jaxpr, cached weakly by the jaxpr. Eager dispatch of a
    single primitive is evaluated with NumPy wherever NumPy can compute it (decided on 2026-12-22), except heavy
    operations such as `dot_general` and convolutions, which go to onnxruntime because NumPy runs them 30 times slower
@@ -129,9 +136,17 @@ To be confirmed:
    (4), with `grad` (3) and with `ordered=True` (2), and none inside `scan`, `while_loop` or `fori_loop`. A callback
    inside a loop would need the loop run from Python; splitting a jaxpr into models around its callbacks is left until
    an example needs the speed. `buffer_callback` is out of scope.
-6. **Runtime.** onnxruntime sessions are created without the CPU memory arena, their number is bounded, and a model is
-   never kept only because of its shape. jaxodide starts from a copy of jaxort's ONNX writer and runtime (decided on
-   2026-12-22; see "Sharing with jaxort" below).
+6. **Runtime.** jaxodide starts from a copy of jaxort's ONNX writer and runtime (decided on 2026-12-22; see "Sharing
+   with jaxort" below), with these rules (decided on 2026-12-22):
+   - onnxruntime sessions are created without the CPU memory arena.
+   - A model, and its session, lives while its jaxpr is alive in JAX's caches (the weak cache of decision 5) and while
+     it is among the most recently used sessions of the process; one bound covers all sessions, set from measurements
+     (jaxort uses 256). Nothing keeps a session alive just because it was made for some shape.
+   - On CPython, sessions keep onnxruntime's default number of threads: one thread made heavy work 2 to 5.7 times
+     slower. On onnxruntime-web, sessions run on one thread, as in jaxort.
+   - On onnxruntime-web, each input and output is copied several times per call, and the WebAssembly memories of
+     Pyodide and onnxruntime-web both hold the arrays (a 93 MB input: 290 MB and 410 MB). Fewer copies is a goal,
+     measured before and after each change.
 7. **Testing.** As before: every case runs on real JAX and on jaxodide in CPython (with jaxlib's own compiled modules)
    and in Pyodide, comparing jaxprs and values, with edge inputs including integer division by 0 and INT_MIN / -1 and
    subnormals. JAX's own test files run on jaxodide one at a time under a memory cap, against a list of tests known to
@@ -192,11 +207,17 @@ and dtypes are what it changes for.
 
 ## Milestones (proposed)
 
-1. Skeleton: jaxlib-wasm rebuilt from the `jax-v0.12.2` sources and the front end carried over; `jax.make_jaxpr`
-   works in CPython (with jaxlib's modules) and in Pyodide (with jaxlib-wasm). Measure JAX's import time in Pyodide.
-2. Elementwise operations, data movement and reductions lowered; the eager NumPy path; first JAX test files.
-3. Control flow (`scan`, `while`, `cond`) and random numbers; memo's models run unchanged.
-4. Coverage driven by JAX's test files and by the programs jaxodide is meant to run.
+1. Skeleton: jaxlib-wasm rebuilt from the `jax-v0.12.2` sources, the front end carried over with one host CPU device;
+   `jax.make_jaxpr` works in CPython (with jaxlib's modules) and in Pyodide (with jaxlib-wasm). Measure the import time
+   of JAX in Pyodide and set a start-up budget for `install()` from it (the previous attempt took 8.0 s, mostly
+   jax2onnx); every later milestone stays within it. CI runs the CPython tests, the type check and the WebAssembly
+   build from the start.
+2. Elementwise operations, data movement and reductions lowered; the eager NumPy path; how to reach JAX's
+   decompositions (decision 3); a harness that runs the target set (doctests and tutorial cells) and reports what
+   passes; the first JAX test files.
+3. Control flow (`scan`, `while`, `cond`), random numbers and callbacks; the tutorial pages in `101` run unchanged.
+4. Coverage driven by the target set and JAX's test files. Distribution: a wheel that holds the WebAssembly extension
+   and installs with `micropip` (on PyPI).
 
 ## Open questions
 
