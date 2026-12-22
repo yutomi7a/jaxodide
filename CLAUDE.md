@@ -85,7 +85,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   comparison treats them as `np.int64(...)` (`platform_neutral`).
 - Every file a script downloads is checked against a SHA-256 written in the script before it is used.
 - CI (`.github/workflows/test.yml`) runs the CPython tests with the type check, and builds jaxlib-wasm and ml_dtypes
-  to run the smoke test and the Pyodide tests (Node.js 22). The repository uses SHA-256 object IDs, which
+  to run the smoke test and the Pyodide tests (Node.js 22). The start-up budget is checked only here; CI sets
+  `JAXODIDE_START_UP_REPORT_ONLY=1` and reports the time as a notice. The repository uses SHA-256 object IDs, which
   `actions/checkout` supports from v6 on; v4 and v5 fail with "mismatched algorithms".
 - Compare with real JAX: jaxprs as well as values, in CPython (with jaxlib's own compiled modules in place of the
   WebAssembly build) and in Pyodide. Include edge inputs: 0, -0, inf, nan, empty arrays, x64 and Python scalars, and

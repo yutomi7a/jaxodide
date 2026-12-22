@@ -196,7 +196,8 @@ and dtypes are what it changes for.
 - Start-up is JAX's import plus jaxlib-wasm: with JAX 0.12.2, `jaxodide.install()` took 3.88 to 3.93 s in Pyodide on
   Node.js (five runs on 2026-12-22, AMD Ryzen 5 7640U), against 8.0 s for the previous attempt with jax2onnx. The
   start-up budget is 5 s (decided on 2026-12-22), checked by `tests/test_pyodide.py`; what milestones 2 to 4 add
-  must fit in the remaining second or so.
+  must fit in the remaining second or so. The budget is for the development machine: CI only reports the time
+  (decided on 2026-12-22, after GitHub's ubuntu-latest runner took 5.21 s).
 - Download is JAX (pure Python) plus the 1.5 MB extension; no onnx, onnx_ir or jax2onnx.
 - Following the latest JAX can require newer dependencies than Pyodide ships. JAX 0.12.2 requires ml_dtypes 0.7,
   while Pyodide 314.0.8 has 0.5.4 and the newest Pyodide (315.0.0a3) none, so jaxodide builds ml_dtypes 0.7.0 for

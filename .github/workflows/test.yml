@@ -55,4 +55,5 @@ jobs:
       - name: Test
         env:
           JAXODIDE_REQUIRE_PYODIDE: "1"  # fail instead of skipping when something is missing
+          JAXODIDE_START_UP_REPORT_ONLY: "1"  # runners are slower than the machine the 5 s budget is for
         run: uv run --no-sync pytest -v tests/test_pyodide.py
