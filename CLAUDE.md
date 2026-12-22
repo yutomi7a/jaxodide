@@ -76,7 +76,9 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   JAX and on jaxodide in subprocesses and compares the results.
   Type check: `uv run --extra test --with ty==1.5.0 ty check`.
 - jaxlib-wasm: once `bash native/setup_toolchain.sh`, then `bash native/build.sh` after any change in `native/`, and
-  the smoke test `(cd native/test && npm install && node smoke.mjs)`.
+  the smoke test `(cd native/test && npm install && node smoke.mjs)`. `bash native/build_ml_dtypes.sh` builds the
+  ml_dtypes 0.7 wheel that JAX 0.12.2 needs in Pyodide (into `native/dist/`).
+- Every file a script downloads is checked against a SHA-256 written in the script before it is used.
 - Compare with real JAX: jaxprs as well as values, in CPython (with jaxlib's own compiled modules in place of the
   WebAssembly build) and in Pyodide. Include edge inputs: 0, -0, inf, nan, empty arrays, x64 and Python scalars, and
   for integers division by 0 and INT_MIN / -1 (onnxruntime raises on the first and traps with SIGFPE on the second,

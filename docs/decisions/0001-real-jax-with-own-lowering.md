@@ -196,6 +196,9 @@ and dtypes are what it changes for.
 - Start-up is JAX's import plus jaxlib-wasm. JAX's import time in Pyodide has not been measured yet; it bounds what
   jaxodide can reach without jax2onnx.
 - Download is JAX (pure Python) plus the 1.5 MB extension; no onnx, onnx_ir or jax2onnx.
+- Following the latest JAX can require newer dependencies than Pyodide ships. JAX 0.12.2 requires ml_dtypes 0.7,
+  while Pyodide 314.0.8 has 0.5.4 and the newest Pyodide (315.0.0a3) none, so jaxodide builds ml_dtypes 0.7.0 for
+  Pyodide itself (`native/build_ml_dtypes.sh`, 102 KB) and ships it beside its own wheel until Pyodide catches up.
 - Constants cost a transfer on every call instead of a copy in every model. On onnxruntime-web, jaxort's runtime copies
   each input several times per call (`tobytes`, the conversion to JavaScript, `slice`, and onnxruntime-web's copy into
   its WebAssembly memory), so large constants slow each call in proportion to their size. Keeping a model's constant

@@ -39,7 +39,20 @@ cd test && npm install && node smoke.mjs
 3. abseil-cpp, built with Pyodide's flags (`-fPIC -fwasm-exceptions -sSUPPORT_LONGJMP=wasm`),
 4. the NumPy C headers of Pyodide's own NumPy wheel (wasm32 configuration).
 
-Set `WORK=/some/dir` for both scripts to keep the toolchain elsewhere.
+Set `WORK=/some/dir` for the scripts to keep the toolchain elsewhere.
+
+## ml_dtypes for Pyodide
+
+JAX 0.12.2 requires ml_dtypes 0.7 or newer and raises at import with an older one. Pyodide 314.0.8 ships ml_dtypes
+0.5.4, and PyPI has no WebAssembly wheel of 0.7, so jaxodide builds one:
+
+```sh
+bash build_ml_dtypes.sh   # about 30 seconds: dist/ml_dtypes-0.7.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl
+```
+
+It downloads the source distribution from PyPI, stops unless its SHA-256 is the one PyPI publishes, and builds it
+unchanged with `pyodide build`. The wheel has to be installed in Pyodide before `jax`, in place of Pyodide's own
+ml_dtypes. Once Pyodide ships ml_dtypes 0.7 or newer, this script can go.
 
 ## Changes to the jaxlib sources
 

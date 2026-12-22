@@ -1,3 +1,4 @@
 toolchain/
 obj/
 test/node_modules/
+dist/

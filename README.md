@@ -22,7 +22,14 @@ on top of:
 - Python stand-ins for the rest of what JAX needs while tracing (`jit`/`pjit`, `Array`, tracebacks); everything that
   needs XLA is a placeholder.
 
+In Pyodide, JAX 0.12.2 needs ml_dtypes 0.7, which Pyodide 314 does not ship yet: install the wheel that
+`native/build_ml_dtypes.sh` builds together with jaxodide's own wheel, then `jax` and `opt_einsum` without
+dependencies (`jax` requires jaxlib, which jaxodide replaces):
+
 ```python
+import micropip
+await micropip.install(["ml_dtypes-0.7.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+                        "jaxodide-0.0.0-py3-none-any.whl", "jax==0.12.2", "opt_einsum"], deps=False)
 import jaxodide
 jax = jaxodide.install()   # before anything imports jax; from now on `import jax` is the real JAX
 print(jax.make_jaxpr(lambda x: jax.numpy.sin(x) * 2)(1.0))
