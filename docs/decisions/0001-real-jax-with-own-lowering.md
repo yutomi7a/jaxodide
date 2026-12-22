@@ -101,7 +101,12 @@ To be confirmed:
    lowered from uint32 operations (jaxort already computes it bit-exactly). Models use ONNX opset 26 (decided on
    2026-12-22): `bitcast_convert_type`, which JAX's float samplers use, needs BitCast from that opset, and
    onnxruntime-web 1.31.1 runs it. The copied writer moves from opset 18 to 26 and gains the dtypes JAX uses (float16,
-   bfloat16, int16, uint16, uint64, complex), each checked in onnxruntime and onnxruntime-web.
+   bfloat16, int16, uint16, uint64, complex), each checked in onnxruntime and onnxruntime-web. The constants of a closed
+   jaxpr (its `consts`) become inputs of the model and are passed on every call, while the literals inside equations
+   stay in the graph (decided on 2026-12-22). Embedded as initializers, a large constant such as a closed-over weight
+   matrix would be copied into the bytes of every model that uses it, hashed whenever its session is looked up
+   (sessions are keyed by a hash of the model bytes) and kept alive by every such session; as an input it stays the
+   one array that JAX's jaxpr holds.
 4. **Order of work.** The 75 primitives above first, ordered by use; then the rest of lax proper, special functions,
    random and linear algebra as programs need them. JAX's own tests measure coverage.
 5. **Execution.** A jitted function is one ONNX model per closed jaxpr, cached weakly by the jaxpr. Eager dispatch of a
@@ -164,6 +169,11 @@ and dtypes are what it changes for.
 - Start-up is JAX's import plus jaxlib-wasm. JAX's import time in Pyodide has not been measured yet; it bounds what
   jaxodide can reach without jax2onnx.
 - Download is JAX (pure Python) plus the 1.5 MB extension; no onnx, onnx_ir or jax2onnx.
+- Constants cost a transfer on every call instead of a copy in every model. On onnxruntime-web, jaxort's runtime copies
+  each input several times per call (`tobytes`, the conversion to JavaScript, `slice`, and onnxruntime-web's copy into
+  its WebAssembly memory), so large constants slow each call in proportion to their size. Keeping a model's constant
+  tensors on the JavaScript side across calls is the first remedy to measure. onnxruntime also cannot fold
+  computations on constants it does not see.
 - Results follow onnxruntime's floating point, not XLA's: subnormals are kept and transcendental functions differ by a
   few ulp. Eager results of those functions come from NumPy and may differ from jit's by a few ulp. jaxodide documents
   this rather than hiding it behind test tolerances.
