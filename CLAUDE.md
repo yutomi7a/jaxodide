@@ -41,7 +41,7 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Exception: stand-ins keep jaxlib's names and signatures, and functions that replace JAX's keep JAX's parameter names.
 
 ## Types
-- Every function annotates its parameters and return value. Once there is code, ty runs in CI with a pinned version;
+- Every function annotates its parameters and return value. ty runs in CI with a pinned version (1.5.0);
   where ty cannot know a type (JAX internals, the native module), use `typing.cast` or `Any` with a short comment
   rather than changing behaviour.
 
@@ -84,6 +84,9 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   Pyodide is 32-bit, so NumPy integers that JAX's own code puts into jaxprs print as `np.int32(...)` there; the
   comparison treats them as `np.int64(...)` (`platform_neutral`).
 - Every file a script downloads is checked against a SHA-256 written in the script before it is used.
+- CI (`.github/workflows/test.yml`) runs the CPython tests with the type check, and builds jaxlib-wasm and ml_dtypes
+  to run the smoke test and the Pyodide tests (Node.js 22). The repository uses SHA-256 object IDs, which
+  `actions/checkout` supports from v6 on; v4 and v5 fail with "mismatched algorithms".
 - Compare with real JAX: jaxprs as well as values, in CPython (with jaxlib's own compiled modules in place of the
   WebAssembly build) and in Pyodide. Include edge inputs: 0, -0, inf, nan, empty arrays, x64 and Python scalars, and
   for integers division by 0 and INT_MIN / -1 (onnxruntime raises on the first and traps with SIGFPE on the second,

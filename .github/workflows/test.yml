@@ -1,0 +1,57 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  cpython:
+    # jaxodide's Python side on CPython, with jaxlib's own compiled modules in place of the WebAssembly build.
+    runs-on: ubuntu-latest
+    steps:
+      # The repository uses SHA-256 object IDs; actions/checkout supports them from v6 on.
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - name: Install
+        run: uv sync --locked --extra test
+      - name: Test
+        run: uv run --no-sync pytest -v tests/test_jaxodide.py
+      - name: Type check
+        if: ${{ !cancelled() }}  # also when a test failed
+        run: uv run --no-sync --with ty==1.5.0 ty check  # pinned: new versions report new errors
+
+  pyodide:
+    # Builds jaxlib-wasm and ml_dtypes for Pyodide 314 and runs the same checks in Pyodide on Node.js.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: tests/web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: actions/cache@v6
+        with:
+          path: native/toolchain
+          key: toolchain-${{ hashFiles('native/setup_toolchain.sh', 'native/build_ml_dtypes.sh') }}
+      - name: Build jaxlib-wasm and ml_dtypes
+        run: |
+          bash native/setup_toolchain.sh
+          bash native/build.sh
+          bash native/build_ml_dtypes.sh
+      - name: Smoke test of jaxlib-wasm
+        run: (cd native/test && npm install && node smoke.mjs)
+      - name: Install
+        run: |
+          uv sync --locked --extra test
+          (cd tests/web && pnpm install --frozen-lockfile)
+      - name: Test
+        env:
+          JAXODIDE_REQUIRE_PYODIDE: "1"  # fail instead of skipping when something is missing
+        run: uv run --no-sync pytest -v tests/test_pyodide.py
