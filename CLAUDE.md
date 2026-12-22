@@ -32,6 +32,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   Every change to a copied source must be listed in `native/README.md`.
 - `tests/cases/` scripts that print results as JSON; `native_from_jaxlib.py` gives jaxlib's own compiled modules in
   place of the WebAssembly build.
+- `tests/target/` the harness of the target set (ADR 0001): `doctests.py` (docstring examples), `pages.py` (tutorial
+  pages), `run.py` (runs them with real JAX or jaxodide and compares; `EXCLUDED` pages), `fetch_docs.sh`.
 
 ## Principles
 - Do not reimplement JAX. JAX's own code runs unchanged and gives JAX's own jaxprs, results and error messages;
@@ -78,8 +80,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Before a long run, time one short run and estimate the whole. Output under `/tmp` is lost on a restart.
 - Measure memory (RSS) in a fresh process: after other tests, memory the allocator keeps counts as growth.
   Compare speeds by alternating the variants, at least 5 runs each, and report the median and the range.
-- CPython: `uv run --extra test pytest -q tests/test_jaxodide.py`, which runs each script in `tests/cases/` on real
-  JAX and on jaxodide in subprocesses and compares the results.
+- CPython: `uv run --extra test pytest -q tests/test_jaxodide.py tests/test_target.py`, which runs each script in
+  `tests/cases/` on real JAX and on jaxodide in subprocesses and compares the results, and tests the harness.
   Type check: `uv run --extra test --with ty==1.5.0 ty check`.
 - jaxlib-wasm: once `bash native/setup_toolchain.sh`, then `bash native/build.sh` after any change in `native/`, and
   the smoke test `(cd native/test && npm install && node smoke.mjs)`. `bash native/build_ml_dtypes.sh` builds the
@@ -89,6 +91,9 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   with JAX in CPython. It is skipped when something is missing; set `JAXODIDE_REQUIRE_PYODIDE=1` to make that an error.
   Pyodide is 32-bit, so NumPy integers that JAX's own code puts into jaxprs print as `np.int32(...)` there; the
   comparison treats them as `np.int64(...)` (`platform_neutral`).
+- Target set: `bash tests/target/fetch_docs.sh` once, then, one at a time and under the memory cap,
+  `uv run --extra test --extra target python tests/target/run.py jax` (about 2 minutes), the same with `jaxodide`,
+  and `... run.py compare` for what passes. Results go to `tests/target/results/` (git-ignored).
 - Every file a script downloads is checked against a SHA-256 written in the script before it is used.
 - CI (`.github/workflows/test.yml`) runs the CPython tests with the type check, and builds jaxlib-wasm and ml_dtypes
   to run the smoke test and the Pyodide tests (Node.js 22). The start-up budget is checked only here; CI sets

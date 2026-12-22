@@ -2,3 +2,6 @@
 *.so
 __pycache__/
 tests/web/node_modules/
+tests/target/docs/
+tests/target/download/
+tests/target/results/

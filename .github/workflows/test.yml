@@ -20,7 +20,7 @@ jobs:
       - name: Install
         run: uv sync --locked --extra test
       - name: Test
-        run: uv run --no-sync pytest -v tests/test_jaxodide.py
+        run: uv run --no-sync pytest -v tests/test_jaxodide.py tests/test_target.py
       - name: Type check
         if: ${{ !cancelled() }}  # also when a test failed
         run: uv run --no-sync --with ty==1.5.0 ty check  # pinned: new versions report new errors

@@ -11,6 +11,8 @@ dependencies = ["numpy", "jax==0.12.2"]
 [project.optional-dependencies]
 # jaxlib's own compiled modules stand in for the WebAssembly build in the CPython tests.
 test = ["pytest", "jaxlib==0.12.2"]
+# Packages the tutorial pages of the target set import (tests/target/), all of which Pyodide has.
+target = ["matplotlib", "scipy", "rich"]
 
 [build-system]
 requires = ["hatchling"]
@@ -27,6 +29,10 @@ testpaths = ["tests"]
 [tool.ty.analysis]
 # jaxodide._native exists only as a WebAssembly build; jaxlib's compiled modules have no type stubs.
 allowed-unresolved-imports = ["jaxodide._native", "jaxlib.**", "native_from_jaxlib"]
+
+[tool.ty.environment]
+# The harness of the target set is imported by its tests from tests/target/.
+extra-paths = ["tests/target"]
 
 [tool.ty.src]
 exclude = ["native/"]
