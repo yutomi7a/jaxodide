@@ -1,0 +1,108 @@
+"""jaxodide: real JAX on a stand-in jaxlib, compared with real JAX on real jaxlib.
+
+Each side runs in its own process, because the stand-in must be installed before anything imports `jax`. On CPython
+the compiled parts come from the installed jaxlib (tests/cases/native_from_jaxlib.py), so these tests check the
+Python side of jaxodide; tests/test_pyodide.py checks the WebAssembly build.
+"""
+import json
+import pathlib
+import subprocess
+import sys
+
+import numpy
+import pytest
+
+HERE = pathlib.Path(__file__).parent / "cases"
+
+jax = pytest.importorskip("jax")
+pytestmark = pytest.mark.skipif(jax.__version__ != "0.12.2", reason="jaxodide follows jax 0.12.2 only")
+
+# Prepended to a script to run it on jaxodide instead of real jaxlib.
+_INSTALL = f"""
+import runpy, sys
+sys.path.insert(0, {str(HERE)!r})
+from native_from_jaxlib import native
+import jaxodide
+jaxodide.install(native)
+assert type(sys.modules["jaxlib"]).__name__ == "StubModule"
+"""
+
+
+def _run(script: str, *, stand_in: bool) -> dict:
+    code = (_INSTALL if stand_in else "import runpy\n") + f"runpy.run_path({str(HERE / script)!r})"
+    process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600, check=False)
+    assert process.returncode == 0, process.stderr[-3000:]
+    return json.loads(process.stdout.strip().splitlines()[-1])
+
+
+@pytest.fixture(scope="module")
+def traced():
+    return _run("trace_cases.py", stand_in=False), _run("trace_cases.py", stand_in=True)
+
+
+@pytest.mark.parametrize("case", ["grad", "vmap_grad", "categorical", "split_uniform", "scan", "control_flow",
+                                  "jit_kwargs", "static_argnums", "static_argnames",
+                                  "x64", "python_scalars", "grad_reused", "floor_divide"])
+def test_jaxpr_matches_jax(traced, case):
+    expected, got = traced
+    assert got[case] == expected[case]
+
+
+@pytest.mark.parametrize("case", ["static_traced", "static_unhashable"])
+def test_unhashable_static_argument_raises_like_jax(traced, case):
+    # The same exception type; the message is jaxodide's own.
+    for results in traced:
+        assert results[case].startswith("ValueError: ")
+        assert "hashable" in results[case]
+
+
+class _Incomparable:
+    def __hash__(self):
+        return 0
+
+    def __eq__(self, other):
+        raise RuntimeError("no equality")
+
+
+@pytest.mark.parametrize(("first", "second"), [
+    (1, 1), (1, 2), (1, 1.0), (1, True), (0.0, -0.0), (numpy.nan, numpy.nan), ("a", "a"), ((1, 2), (1, 2)),
+    ((1,), (1.0,)), (None, None), (numpy.float32(1), 1.0), (_Incomparable(), _Incomparable()),
+], ids=str)
+def test_static_arguments_compare_like_jaxlib(first, second):
+    from jaxlib import _jax
+
+    from jaxodide import _jaxlib
+
+    def compare(parse_arguments, *, keyword):
+        def signature(value):
+            args, kwargs, names = ([2.0], [value], ("n",)) if keyword else ([2.0, value], [], ())
+            return parse_arguments(args, kwargs, names, () if keyword else (1,), ("n",) if keyword else (),
+                                   jax.tree_util.default_registry)[0]
+
+        left, right = signature(first), signature(second)
+        try:
+            equal = left == right
+        except ValueError:
+            return "ValueError"
+        if equal:
+            assert hash(left) == hash(right)
+        return equal
+
+    for keyword in (False, True):
+        assert compare(_jaxlib.parse_arguments, keyword=keyword) == compare(_jax.jax_jit.parse_arguments,
+                                                                            keyword=keyword)
+
+
+def test_install_after_jax_import_raises():
+    code = "import jax, jaxodide\ntry:\n    jaxodide.install(object())\nexcept RuntimeError as e:\n    print(e)"
+    process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert "must run before" in process.stdout
+
+
+def test_native_without_canonicalize_raises():
+    code = ("import types, jaxodide\ntry:\n    jaxodide.install(types.SimpleNamespace(pytree=1))\n"
+            "except ImportError as e:\n    print(e)")
+    process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert "lacks the submodules" in process.stdout
+
+

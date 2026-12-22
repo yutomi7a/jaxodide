@@ -6,7 +6,8 @@ itself, to run them on onnxruntime-web (onnxruntime in CPython).
 It is unofficial: not affiliated with Google, the JAX authors or the Pyodide project. Keep the docs saying so.
 
 ## Status
-- Started again from scratch on 2026-12-22, from jaxort and jaxlib-wasm only. There is no code yet.
+- Started again from scratch on 2026-12-22, from jaxort and jaxlib-wasm only. Milestone 1 is in progress: tracing
+  works on JAX 0.12.2 in CPython; computing is not implemented.
 - The design is ADR 0001 (`docs/decisions/0001-real-jax-with-own-lowering.md`), accepted on 2026-12-22: the target
   (JAX's documentation examples), the JAX release, the opset, eager in NumPy, one host CPU device, constants as inputs,
   callbacks on the eager path, copying jaxort's writer and runtime, the runtime rules and the milestones. Follow it;
@@ -17,6 +18,15 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   stand-ins in `_jaxlib.py`) and its tests are the material to carry over; read them there.
 - jaxort (`../jaxort`) is a separate project that reimplements JAX without JAX. Its ADR 0001 gives jaxodide this
   direction ("C"). jaxort does not depend on jaxodide.
+
+## Layout
+- `src/jaxodide/` `__init__.py` (`install(native=None)`), `_stub.py` (import hook, placeholders for jaxlib names),
+  `_jaxlib.py` (stand-ins and `replacements(native)`, the map from `(module, name)` to what the stubs serve)
+- `native/` jaxlib-wasm: jaxlib 0.12.2's host-side C++ and XLA's files at the commit JAX pins, mostly unchanged,
+  `module.cc`, stand-in headers, `setup_toolchain.sh` / `build.sh` (Pyodide 314.0.8) and a smoke test in `native/test/`.
+  Every change to a copied source must be listed in `native/README.md`.
+- `tests/cases/` scripts that print results as JSON; `native_from_jaxlib.py` gives jaxlib's own compiled modules in
+  place of the WebAssembly build.
 
 ## Principles
 - Do not reimplement JAX. JAX's own code runs unchanged and gives JAX's own jaxprs, results and error messages;
@@ -62,6 +72,11 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Before a long run, time one short run and estimate the whole. Output under `/tmp` is lost on a restart.
 - Measure memory (RSS) in a fresh process: after other tests, memory the allocator keeps counts as growth.
   Compare speeds by alternating the variants, at least 5 runs each, and report the median and the range.
+- CPython: `uv run --extra test pytest -q tests/test_jaxodide.py`, which runs each script in `tests/cases/` on real
+  JAX and on jaxodide in subprocesses and compares the results.
+  Type check: `uv run --extra test --with ty==1.5.0 ty check`.
+- jaxlib-wasm: once `bash native/setup_toolchain.sh`, then `bash native/build.sh` after any change in `native/`, and
+  the smoke test `(cd native/test && npm install && node smoke.mjs)`.
 - Compare with real JAX: jaxprs as well as values, in CPython (with jaxlib's own compiled modules in place of the
   WebAssembly build) and in Pyodide. Include edge inputs: 0, -0, inf, nan, empty arrays, x64 and Python scalars, and
   for integers division by 0 and INT_MIN / -1 (onnxruntime raises on the first and traps with SIGFPE on the second,

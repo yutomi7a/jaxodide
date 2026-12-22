@@ -1,0 +1,32 @@
+[project]
+name = "jaxodide"
+version = "0.0.0"
+description = "Run the real JAX in Pyodide: jaxlib's host code compiled to WebAssembly, jaxprs lowered to ONNX"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+# JAX requires the exact jaxlib it was released with, and jaxlib-wasm (native/) follows jaxlib 0.12.2.
+dependencies = ["numpy", "jax==0.12.2"]
+
+[project.optional-dependencies]
+# jaxlib's own compiled modules stand in for the WebAssembly build in the CPython tests.
+test = ["pytest", "jaxlib==0.12.2"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jaxodide"]
+# The WebAssembly extension built by native/build.sh (git-ignored); the wheel takes it when it exists.
+artifacts = ["src/jaxodide/_native.*.so"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ty.analysis]
+# jaxodide._native exists only as a WebAssembly build; jaxlib's compiled modules have no type stubs.
+allowed-unresolved-imports = ["jaxodide._native", "jaxlib.**", "native_from_jaxlib"]
+
+[tool.ty.src]
+exclude = ["native/"]
