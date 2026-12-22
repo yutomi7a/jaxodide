@@ -1,6 +1,6 @@
 # ADR 0001: Real JAX as the front end, with jaxpr primitives lowered to ONNX by jaxodide
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-22
 
 ## Context
@@ -79,7 +79,7 @@ What the target implies for the rest of this ADR:
 - Decided on 2026-12-22: arrays print as JAX prints them (`Array([1., 2.], dtype=float32)`), since doctests compare
   output; this includes the values that `jax.debug.print` formats.
 
-## Decision (proposed)
+## Decision
 
 1. **Front end.** The real `jax` package, unchanged, in its latest release (decided on 2026-12-22): 0.12.2, released on
    2026-12-21. jaxlib's host-side code must match JAX's release exactly, so jaxlib-wasm is rebuilt from the
@@ -205,7 +205,7 @@ and dtypes are what it changes for.
   few ulp. Eager results of those functions come from NumPy and may differ from jit's by a few ulp. jaxodide documents
   this rather than hiding it behind test tolerances.
 
-## Milestones (proposed)
+## Milestones
 
 1. Skeleton: jaxlib-wasm rebuilt from the `jax-v0.12.2` sources, the front end carried over with one host CPU device;
    `jax.make_jaxpr` works in CPython (with jaxlib's modules) and in Pyodide (with jaxlib-wasm). Measure the import time
