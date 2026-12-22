@@ -9,7 +9,8 @@ onnxruntime-web.
 
 ## Status
 
-Early work. Tracing works (`jax.make_jaxpr`, `jax.grad`, `jax.vmap`, ...); computing does not yet. The design is
+Early work. Tracing works (`jax.make_jaxpr`, `jax.grad`, `jax.vmap`, ...), in CPython and in Pyodide 314, where
+`jaxodide.install()` takes about 4 seconds (the budget is 5); computing does not yet. The design is
 [ADR 0001](docs/decisions/0001-real-jax-with-own-lowering.md).
 
 ## How it works

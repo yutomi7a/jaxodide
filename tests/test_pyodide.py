@@ -70,6 +70,23 @@ def traced_in_pyodide(wheels: tuple[pathlib.Path, pathlib.Path]) -> tuple[dict, 
     return _run_web(wheels, "trace_cases.py")
 
 
+# The start-up budget of ADR 0001: jaxodide.install(), which imports JAX, may take this long in Pyodide on Node.js.
+# Measured on 2026-12-22 (AMD Ryzen 5 7640U): 3.88 to 3.93 s in five runs.
+START_UP_BUDGET_SECONDS = 5.0
+
+
+def install_seconds(runner_stderr: str) -> float:
+    """How long jaxodide.install() took, as run.mjs reports it."""
+    match = re.search(r"jaxodide\.install\(\) took ([0-9.]+) s", runner_stderr)
+    assert match is not None, runner_stderr[-2000:]
+    return float(match.group(1))
+
+
+def test_install_within_start_up_budget(traced_in_pyodide: tuple[dict, str]) -> None:
+    _, runner_stderr = traced_in_pyodide
+    assert install_seconds(runner_stderr) < START_UP_BUDGET_SECONDS
+
+
 # Cases where jaxodide raises JAX's exception type with a message of its own (see test_jaxodide.py).
 _OWN_MESSAGES = ("static_traced", "static_unhashable")
 

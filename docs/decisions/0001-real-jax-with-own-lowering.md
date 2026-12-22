@@ -193,8 +193,10 @@ and dtypes are what it changes for.
 - jaxodide supports one JAX release at a time, the latest, and depends on private JAX functions. Each new release
   means rebuilding jaxlib-wasm and walking the list from decision 2, and releases are frequent: 0.12.0, 0.12.0.1,
   0.12.1 and 0.12.2 came out between 2026-10-19 and 2026-12-21.
-- Start-up is JAX's import plus jaxlib-wasm. JAX's import time in Pyodide has not been measured yet; it bounds what
-  jaxodide can reach without jax2onnx.
+- Start-up is JAX's import plus jaxlib-wasm: with JAX 0.12.2, `jaxodide.install()` took 3.88 to 3.93 s in Pyodide on
+  Node.js (five runs on 2026-12-22, AMD Ryzen 5 7640U), against 8.0 s for the previous attempt with jax2onnx. The
+  start-up budget is 5 s (decided on 2026-12-22), checked by `tests/test_pyodide.py`; what milestones 2 to 4 add
+  must fit in the remaining second or so.
 - Download is JAX (pure Python) plus the 1.5 MB extension; no onnx, onnx_ir or jax2onnx.
 - Following the latest JAX can require newer dependencies than Pyodide ships. JAX 0.12.2 requires ml_dtypes 0.7,
   while Pyodide 314.0.8 has 0.5.4 and the newest Pyodide (315.0.0a3) none, so jaxodide builds ml_dtypes 0.7.0 for
