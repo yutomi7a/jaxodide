@@ -13,7 +13,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
 
-// The canonicalize_value declarations of jaxlib/py_values.h (jax-v0.12.1),
+// The canonicalize_value declarations of jaxlib/py_values.h (jax-v0.12.2),
 // split out for a WebAssembly (Pyodide) build without IFRT.
 
 #ifndef JAXLIB_CANONICALIZE_VALUE_H_

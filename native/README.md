@@ -3,7 +3,7 @@
 JAX is pure Python, but it imports jaxlib, whose single native library bundles XLA (over 300 MB) and has no
 WebAssembly build. Most of what JAX needs from jaxlib while *tracing* has nothing to do with XLA, though: pytrees,
 configuration state, a few caches, the pretty printer and value canonicalization. This directory compiles exactly
-those C++ sources of jaxlib 0.12.1, unchanged except where noted below, into one Pyodide extension module,
+those C++ sources of jaxlib 0.12.2, unchanged except where noted below, into one Pyodide extension module,
 `jaxodide._native`, which jaxodide uses to run the real `jax` package in the browser.
 
 This is an unofficial build, not affiliated with or endorsed by Google or the JAX authors.
@@ -42,15 +42,17 @@ Set `WORK=/some/dir` for both scripts to keep the toolchain elsewhere.
 
 ## Changes to the jaxlib sources
 
-The sources come from the `jax-v0.12.1` tag of jax-ml/jax (`jaxlib/`) and from openxla/xla (`xla/python/nb_numpy.*`,
-`xla/python/safe_static_init.h`, `xla/tsl/python/lib/core/numpy.*`). Changes:
+The sources come from the `jax-v0.12.2` tag of jax-ml/jax (`jaxlib/`) and from openxla/xla at commit
+`b154f08806fae95cdfba6c91c33957ce190d6003`, the one JAX 0.12.2 pins in its `MODULE.bazel` (`xla/python/nb_numpy.*`,
+`xla/python/bytes_dtype.*`, `xla/python/safe_static_init.h`, `xla/tsl/python/lib/core/numpy.*`). When moving to a new
+JAX release, take both from that release: jaxlib's files from its tag, XLA's from the commit it pins. Changes:
 
 | File | Change |
 |---|---|
 | `pytree.cc` | The two protobuf serialization functions and their bindings are removed |
 | `utils.cc`, `weakref_lru_cache_module.cc`, `_pretty_printer.cc` | `NB_MODULE(name, m)` becomes a plain function that fills a submodule (one line each) |
-| `canonicalize_value.cc` / `.h` (new) | Lines 94-111, 877-1038 and 1415-1477 of `py_values.cc` and the matching declarations of `py_values.h`, as they are. The includes are cut down to what this part uses (adding `nanobind/stl/string.h`, which `py_values.cc` got through other headers), and `InitCanonicalizeValueHandlers` does not register `PyArray`, which needs XLA |
+| `canonicalize_value.cc` / `.h` (new) | Lines 107-124, 1019-1180 and 1590-1652 of `py_values.cc` and the matching declarations of `py_values.h`, as they are. The includes are cut down to what this part uses (adding `nanobind/stl/string.h`, which `py_values.cc` got through other headers), and `InitCanonicalizeValueHandlers` does not register `PyArray`, which needs XLA |
 | `module.cc` (new) | Puts the submodules together. The canonicalize bindings are copied from `jaxlib/jax.cc` and `jaxlib/jax_jit.cc` |
 | Stand-in headers (new) | `jaxlib/pytree.pb.h` (a forward declaration), `xla/pjrt/exceptions.h` (`XlaRuntimeError` only), `tsl/profiler/lib/traceme.h` (a no-op `TraceMe`), `tsl/platform/platform.h` (empty) |
 
-The jaxlib and XLA sources are under the Apache License 2.0, like the rest of jaxodide (`../LICENSE`).
+The jaxlib and XLA sources are under the Apache License 2.0, as stated at the top of each file.

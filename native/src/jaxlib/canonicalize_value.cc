@@ -14,7 +14,7 @@ limitations under the License.
 ==============================================================================*/
 
 // Extracted for a WebAssembly (Pyodide) build: the canonicalize_value part of
-// jaxlib/py_values.cc at jax-v0.12.1, lines 94-111, 877-1038 and 1415-1477.
+// jaxlib/py_values.cc at jax-v0.12.2, lines 107-124, 1019-1180 and 1590-1652.
 // Only changes: includes trimmed to what this part needs (plus nanobind/stl/string.h,
 // which py_values.cc got through other headers), and
 // InitCanonicalizeValueHandlers does not register PyArray (no ArrayImpl here).
