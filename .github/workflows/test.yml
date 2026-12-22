@@ -15,7 +15,8 @@ jobs:
     steps:
       # The repository uses SHA-256 object IDs; actions/checkout supports them from v6 on.
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv publishes no major-version tags (no v10), only full versions.
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install
         run: uv sync --locked --extra test
       - name: Test
@@ -29,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: tests/web/package.json
