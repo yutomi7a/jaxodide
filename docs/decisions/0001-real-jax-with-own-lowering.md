@@ -50,14 +50,46 @@ Its back end, jax2onnx, was the problem (all measured on 2026-12-22, Pyodide 314
   holding 2.6 times its inputs (disabled in jaxort ef77e5f9). onnxruntime-web keeps no buffers per session, but its
   WebAssembly memory grows to about 3 times the largest run and never shrinks.
 
+## Target
+
+Decided on 2026-12-22: jaxodide is for running the examples in JAX's documentation unchanged in the browser, for
+example in marimo's or JupyterLite's notebooks. This is what a reimplementation such as jaxort cannot reach, and it is
+countable. JAX's own test files measure coverage beyond that.
+
+JAX 0.12.2's documentation (the `jax-v0.12.2` tag) has 286 pages, 158 of them with Python code (3,099 code cells), and
+3,664 docstring example lines (`>>>`) in 82 source files. By a crude text search, 117 of the 158 pages touch devices,
+sharding, Pallas, export, callbacks or accelerators. The tutorials are in `101` (7 pages with code), `201` (13), `301`
+(8) and `notebooks` (26).
+
+How it is counted (decided on 2026-12-22): the docstring examples of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and
+`jax.scipy`, run as doctests so that the printed output is compared too, and the code cells of the tutorial pages in
+`101`, `201` and `notebooks`, leaving out pages about multiple devices, sharding, Pallas and accelerators. A page counts
+when all its cells run and print what JAX prints, within the documented floating point differences.
+
+What the target implies for the rest of this ADR:
+
+- Decided on 2026-12-22: jaxodide presents one host CPU device, as JAX does on a CPU (see decision 1). The examples use
+  the device APIs: `jax.devices()` (2 tutorial pages in `201`, 9 in `notebooks`), `x.devices()`, `x.sharding` (1 page in
+  `101`, 4 in `201`, 11 in `notebooks`) and `jax.device_put` (7 and 9).
+
+To be confirmed:
+
+- `jax.debug.print` (1 page in `101`, 3 in `201`, 2 in `notebooks`) and `pure_callback` (2 in `201`) are used, so
+  callbacks cannot simply be unsupported.
+- The order of work (decision 4) follows the failures in this set rather than the 75 primitives of the previous test
+  cases, and milestone 3 is measured on it rather than on memo's models.
+- Arrays print as JAX prints them (`Array([1., 2.], dtype=float32)`), since doctests compare output.
+
 ## Decision (proposed)
 
 1. **Front end.** The real `jax` package, unchanged, in its latest release (decided on 2026-12-22): 0.12.2, released
    on 2026-12-21. jaxlib's host-side code must match JAX's release exactly, so jaxlib-wasm is rebuilt from the
    `jax-v0.12.2` sources (the previous attempt's are 0.12.1), and jaxodide moves to each new release of JAX in the same
    way. jaxlib is replaced as in the previous attempt: the import hook and placeholders, jaxlib-wasm (jaxlib's host-side C++ built for Pyodide) and
-   Python stand-ins. These parts are carried over from `jaxodide-jax2onnx` with its fixes (the backend client
-   factories raise; the array type is registered for `add_any`; weak references).
+   Python stand-ins. These parts are carried over from `jaxodide-jax2onnx` with its fixes (the array type is registered
+   for `add_any`; weak references). Unlike there, where the factories of XLA clients raised, jaxodide presents one host
+   CPU device, as JAX does on a CPU, so that `jax.devices()`, `x.devices()` and `x.sharding` give what the documentation
+   shows (decided on 2026-12-22). What only a real XLA client can do (lowering to StableHLO, compiling) still raises.
 2. **One place for JAX internals.** Every private JAX function or registry jaxodide replaces or uses is reached
    through one module that checks them at `install()` and names what moved, so that moving to a new JAX release is a
    list to work through.
