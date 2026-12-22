@@ -1,0 +1,3 @@
+# The WebAssembly extension built by native/build.sh
+*.so
+__pycache__/
