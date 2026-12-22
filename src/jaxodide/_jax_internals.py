@@ -10,8 +10,9 @@ import dataclasses
 import importlib
 from typing import Any, Literal
 
-# "function" is anything callable that is not a class: JAX wraps many functions in caches (`util.cache`).
-Kind = Literal["function", "class", "dict"]
+# "function" is anything callable that is not a class: JAX wraps many functions in caches (`util.cache`). "option" is
+# one of JAX's configuration options, whose `value` is the setting in effect (`jax.enable_x64` contexts included).
+Kind = Literal["function", "class", "dict", "option"]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -31,6 +32,8 @@ class Internal:
 INTERNALS: dict[str, Internal] = {
     "check_pspec": Internal("jax._src.named_sharding", "check_pspec", "function",
                             "NamedSharding's constructor checks its partition spec with it, as jaxlib's does"),
+    "enable_x64": Internal("jax._src.config", "enable_x64", "option",
+                           "batched_device_put narrows 64-bit values unless it is on, as jaxlib's does"),
 }
 
 
@@ -39,6 +42,8 @@ def _is_kind(value: Any, kind: Kind) -> bool:
         return callable(value) and not isinstance(value, type)
     if kind == "class":
         return isinstance(value, type)
+    if kind == "option":
+        return hasattr(value, "value") and not isinstance(value, type)
     return isinstance(value, dict)
 
 

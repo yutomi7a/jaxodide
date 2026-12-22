@@ -12,7 +12,7 @@ import shutil
 import subprocess
 
 import pytest
-from test_jaxodide import NEEDS_COMPUTING, _run
+from test_jaxodide import ARRAY_NEEDS_COMPUTING, NEEDS_COMPUTING, _run
 
 TESTS = pathlib.Path(__file__).parent
 WEB = TESTS / "web"
@@ -142,4 +142,14 @@ def test_devices_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
     for name in expected.keys() - set(NEEDS_COMPUTING):
         assert got[name] == expected[name], name
     for name in NEEDS_COMPUTING:
+        assert got[name].startswith("builtins.NotImplementedError: "), got[name]
+
+
+def test_arrays_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "array_cases.py")
+    expected = _run("array_cases.py", stand_in=False)
+    assert got.keys() == expected.keys()
+    for name in expected.keys() - set(ARRAY_NEEDS_COMPUTING):
+        assert platform_neutral(got[name]) == platform_neutral(expected[name]), name
+    for name in ARRAY_NEEDS_COMPUTING:
         assert got[name].startswith("builtins.NotImplementedError: "), got[name]

@@ -6,6 +6,7 @@ The names, the values and the text of `repr` and `str` follow jaxlib 0.12.2's CP
 """
 from __future__ import annotations
 
+import enum
 from collections.abc import Callable, Iterator
 from typing import Any, NoReturn, overload
 
@@ -25,6 +26,18 @@ def needs_xla(name: str) -> Callable[..., NoReturn]:
 
     raise_needs_xla.__qualname__ = raise_needs_xla.__name__ = name.rpartition(".")[2]
     return raise_needs_xla
+
+
+class NanobindEnum(enum.IntEnum):
+    """An enum that prints as jaxlib's (nanobind's) do: `repr`, `str` and `format` all give `OpSharding_Type.MANUAL`."""
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}.{self.name}"
+
+    __str__ = __repr__
+
+    def __format__(self, format_spec: str) -> str:
+        return format(repr(self), format_spec)
 
 
 class MlirContext:

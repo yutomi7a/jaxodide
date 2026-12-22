@@ -8,10 +8,10 @@ Two kinds of replacement:
   which traces and then calls `pjit._pjit_call_impl_python`), `Array` (only as an `isinstance` target for tracers),
   partition specs, and tracebacks.
 
-The XLA client is a stand-in with one host CPU device (`_client.py`); the factories of other clients and the functions
-that put arrays on a device raise (`NEEDS_XLA`). The sharding classes are ported from jaxlib's C++, with XLA's
-HloSharding for the shardings of one device (`_sharding.py`); `ArrayImpl` is `None`, so that JAX uses its own Python
-class. Every other jaxlib name is a placeholder from `_stub.py`.
+The XLA client is a stand-in with one host CPU device (`_client.py`); the factories of other clients raise
+(`NEEDS_XLA`). The sharding classes are ported from jaxlib's C++, with XLA's HloSharding for the shardings of one
+device (`_sharding.py`), and so is the C++ part of `ArrayImpl`, over a NumPy array, with the functions that make
+arrays (`_array.py`). Every other jaxlib name is a placeholder from `_stub.py`.
 """
 from __future__ import annotations
 
@@ -238,11 +238,8 @@ class Traceback:
 
 
 # jaxlib functions that raise, since they need XLA: the factories of plugin clients (GPU, TPU and others), which JAX
-# then takes as platforms that are not available, and the functions that put arrays on a device, which would
-# otherwise give placeholders as arrays.
-NEEDS_XLA = (("jaxlib.xla_client", "make_c_api_client"), ("jaxlib._jax", "get_c_api_client"),
-             ("jaxlib._jax", "shard_args"), ("jaxlib.xla_client", "batched_device_put"),
-             ("jaxlib._jax", "batched_device_put"))
+# then takes as platforms that are not available.
+NEEDS_XLA = (("jaxlib.xla_client", "make_c_api_client"), ("jaxlib._jax", "get_c_api_client"))
 
 
 def replacements(native: Any) -> dict[tuple[str, str], Any]:
@@ -295,8 +292,9 @@ def replacements(native: Any) -> dict[tuple[str, str], Any]:
     for module_name in ("jaxlib._hlo", "jaxlib.xla_client"):
         for name in ("HloSharding", "OpSharding"):
             result[(module_name, name)] = getattr(_sharding, name)
-    # None makes JAX keep its own Python class (`util.use_cpp_class`).
-    result[("jaxlib.xla_client", "ArrayImpl")] = None
+    from . import _array  # noqa: PLC0415  (it builds on Array and Traceback above)
+
+    result.update(_array.replacements())
     for module_name in ("jaxlib._jax", "jaxlib.xla_client"):
         for name in ("Client", "Device", "Memory", "DeviceList", "JaxRuntimeError"):
             result[(module_name, name)] = getattr(_client, name)

@@ -14,30 +14,17 @@ which only the enums are here.
 """
 from __future__ import annotations
 
-import enum
 from collections.abc import Sequence
 from typing import Any, NoReturn
 
 from . import _jax_internals
-from ._client import DeviceList, JaxRuntimeError, needs_xla
-
-
-class _NanobindEnum(enum.IntEnum):
-    """An enum that prints as nanobind's do: `repr`, `str` and `format` all give `OpSharding_Type.MANUAL`."""
-
-    def __repr__(self) -> str:
-        return f"{type(self).__name__}.{self.name}"
-
-    __str__ = __repr__
-
-    def __format__(self, format_spec: str) -> str:
-        return format(repr(self), format_spec)
+from ._client import DeviceList, JaxRuntimeError, NanobindEnum, needs_xla
 
 
 class OpSharding:
     """`xla_client.OpSharding`, XLA's protobuf message: only its enums; creating one raises."""
 
-    class Type(_NanobindEnum):  # in jaxlib's order
+    class Type(NanobindEnum):  # in jaxlib's order
         REPLICATED = 0
         MAXIMAL = 1
         MANUAL = 4
@@ -46,7 +33,7 @@ class OpSharding:
         OTHER = 3
         UNKNOWN = 5
 
-    class ShardGroupType(_NanobindEnum):
+    class ShardGroupType(NanobindEnum):
         AS = 0
         LIKE = 1
 

@@ -24,6 +24,7 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - `src/jaxodide/` `__init__.py` (`install(native=None)`), `_stub.py` (import hook, placeholders for jaxlib names),
   `_jaxlib.py` (stand-ins and `replacements(native)`, the map from `(module, name)` to what the stubs serve),
   `_client.py` (the XLA client with one host CPU device: `Client`, `Device`, `Memory`, `DeviceList`),
+  `_array.py` (the C++ part of JAX's `ArrayImpl` over a NumPy array, and the jaxlib functions that make arrays),
   `_jax_internals.py` (every private JAX object jaxodide uses, `INTERNALS`, reached with `get` and checked at
   `install()`), `_sharding.py` (jaxlib's sharding classes, onto which JAX moves its own methods, and XLA's
   `HloSharding` for the shardings of one device: replicated, manual, unknown, unreduced; tiles raise)

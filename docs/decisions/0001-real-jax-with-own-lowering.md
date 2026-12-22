@@ -89,7 +89,12 @@ What the target implies for the rest of this ADR:
    (the array type is registered for `add_any`; weak references). Unlike there, where the factories of XLA clients
    raised, jaxodide presents one host CPU device, as JAX does on a CPU, so that `jax.devices()`, `x.devices()` and
    `x.sharding` give what the documentation shows (decided on 2026-12-22). What only a real XLA client can do (lowering
-   to StableHLO, compiling) still raises.
+   to StableHLO, compiling) still raises. A concrete array is JAX's own `ArrayImpl` (decided on 2026-12-22): JAX
+   defines it in Python and moves its methods onto jaxlib's C++ class, so jaxodide provides only what that class gives
+   (`jaxlib/py_array.cc`: the constructor, the read-only attributes, the values, deletion), over a NumPy array, and the
+   jaxlib functions that make arrays (`batched_device_put`, `array_result_handler` and the copies). Printing,
+   `x.sharding`, `x.devices()` and indexing are then JAX's own code. The previous attempt's array class of its own would
+   have had to match all of that by hand.
 2. **One place for JAX internals.** Every private JAX function or registry jaxodide replaces or uses is reached
    through one module. At `install()` it checks that each of them exists and is the kind of object expected (a
    function, a dict, a class) and raises one error that lists every one that is missing or changed, so that moving to

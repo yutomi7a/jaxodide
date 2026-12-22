@@ -13,8 +13,10 @@ import numpy
 import pytest
 
 HERE = pathlib.Path(__file__).parent / "cases"
-# The cases of tests/cases/device_cases.py that give results with jaxlib and raise with jaxodide.
-NEEDS_COMPUTING = ("lower", "device_put")
+# The cases of tests/cases/device_cases.py and array_cases.py that give results with jaxlib and raise with jaxodide,
+# since they need computing (lowering to StableHLO).
+NEEDS_COMPUTING = ("lower",)
+ARRAY_NEEDS_COMPUTING = ("jit_call", "memory_kind")
 
 jax = pytest.importorskip("jax")
 pytestmark = pytest.mark.skipif(jax.__version__ != "0.12.2", reason="jaxodide follows jax 0.12.2 only")
@@ -72,13 +74,45 @@ def test_devices_match_jax(device_answers):
     assert expected["single_device_sharding"] == "SingleDeviceSharding(device=CpuDevice(id=0), memory_kind=device)"
 
 
-def test_lowering_and_device_put_raise(device_answers):
+def test_lowering_raises(device_answers):
     expected, got = device_answers
     assert expected["lower"].startswith("'module @jit__lambda")
     assert got["lower"].startswith("builtins.NotImplementedError: Lowering to StableHLO is not available in jaxodide")
-    assert expected["device_put"] == "Array(1., dtype=float32, weak_type=True)"
-    assert got["device_put"].startswith("builtins.NotImplementedError: jaxlib.xla_client.batched_device_put is not "
-                                        "available in jaxodide")
+    assert got["device_put"] == expected["device_put"] == "Array(1., dtype=float32, weak_type=True)"
+
+
+@pytest.fixture(scope="module")
+def array_answers():
+    return _run("array_cases.py", stand_in=False), _run("array_cases.py", stand_in=True)
+
+
+def test_arrays_match_jax(array_answers):
+    expected, got = array_answers
+    assert got.keys() == expected.keys()
+    for name in expected.keys() - set(ARRAY_NEEDS_COMPUTING):
+        assert got[name] == expected[name], name
+    assert expected["repr"] == "Array([0., 1., 2.], dtype=float32)"
+    assert expected["sharding"] == "SingleDeviceSharding(device=CpuDevice(id=0), memory_kind=device)"
+
+
+def test_device_put_copies_even_an_aligned_input():
+    # jaxlib would take a 64-byte aligned input's memory as the array's buffer (see jaxodide/_array.py).
+    from jaxodide import _array
+
+    storage = numpy.ones(64, numpy.float32)
+    offset = (-storage.ctypes.data % 64) // 4
+    aligned = storage[offset:offset + 16]
+    assert aligned.ctypes.data % 64 == 0
+    buffer = _array._host_buffer(aligned, enable_x64=False)
+    assert not numpy.shares_memory(buffer, aligned)
+    assert not buffer.flags.writeable
+
+
+def test_arrays_that_need_computing_raise(array_answers):
+    expected, got = array_answers
+    assert expected["jit_call"] == "Array([0., 2., 4.], dtype=float32)"
+    for name in ARRAY_NEEDS_COMPUTING:
+        assert got[name].startswith("builtins.NotImplementedError: Lowering to StableHLO is not available"), name
 
 
 def test_more_than_one_cpu_device_raises():
