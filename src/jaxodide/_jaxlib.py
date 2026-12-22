@@ -8,9 +8,10 @@ Two kinds of replacement:
   which traces and then calls `pjit._pjit_call_impl_python`), `Array` (only as an `isinstance` target for tracers),
   partition specs, and tracebacks.
 
-The XLA client is a stand-in with one host CPU device (`_client.py`); the factories of other clients raise, which
-JAX takes as a platform that is not available. Every other jaxlib name is a placeholder from `_stub.py`. Shardings
-and `ArrayImpl` are `None`, so that JAX uses its own Python classes for them.
+The XLA client is a stand-in with one host CPU device (`_client.py`); the factories of other clients and the functions
+that put arrays on a device raise (`NEEDS_XLA`). The sharding classes are ported from jaxlib's C++ (`_sharding.py`),
+except `GSPMDSharding`, which like `ArrayImpl` is `None`, so that JAX uses its own Python class. Every other jaxlib
+name is a placeholder from `_stub.py`.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import types
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from . import _client
+from . import _client, _sharding
 # The jaxlib release that the replacements follow. JAX requires exactly this jaxlib version.
 JAXLIB_VERSION = "0.12.2"
 # jaxlib's extension version (`jaxlib.xla_client._version`); JAX switches some code paths on it.
@@ -236,8 +237,12 @@ class Traceback:
         return []
 
 
-# The jaxlib functions that create the clients of plugins (GPU, TPU and others): there is no XLA to create them with.
-PLUGIN_CLIENT_FACTORIES = (("jaxlib.xla_client", "make_c_api_client"), ("jaxlib._jax", "get_c_api_client"))
+# jaxlib functions that raise, since they need XLA: the factories of plugin clients (GPU, TPU and others), which JAX
+# then takes as platforms that are not available, and the functions that put arrays on a device, which would
+# otherwise give placeholders as arrays.
+NEEDS_XLA = (("jaxlib.xla_client", "make_c_api_client"), ("jaxlib._jax", "get_c_api_client"),
+             ("jaxlib._jax", "shard_args"), ("jaxlib.xla_client", "batched_device_put"),
+             ("jaxlib._jax", "batched_device_put"))
 
 
 def replacements(native: Any) -> dict[tuple[str, str], Any]:
@@ -284,14 +289,17 @@ def replacements(native: Any) -> dict[tuple[str, str], Any]:
         for name in dir(submodule):
             if not name.startswith("__"):
                 result[(module_name, name)] = getattr(submodule, name)
-    # Device-side classes: JAX checks `isinstance(x, Sharding)` etc. only when they are classes.
-    for name in ("Sharding", "SingleDeviceSharding", "GSPMDSharding", "NamedSharding", "ArrayImpl"):
+    for module_name in ("jaxlib._jax", "jaxlib.xla_client"):
+        for name in ("Sharding", "SingleDeviceSharding", "NamedSharding"):
+            result[(module_name, name)] = getattr(_sharding, name)
+    # None makes JAX keep its own Python class (`util.use_cpp_class`): GSPMDSharding needs XLA's HloSharding.
+    for name in ("GSPMDSharding", "ArrayImpl"):
         result[("jaxlib.xla_client", name)] = None
     for module_name in ("jaxlib._jax", "jaxlib.xla_client"):
         for name in ("Client", "Device", "Memory", "DeviceList", "JaxRuntimeError"):
             result[(module_name, name)] = getattr(_client, name)
     result[("jaxlib.xla_client", "make_cpu_client")] = _client.make_cpu_client
     result[("jaxlib.mlir.ir", "Context")] = _client.MlirContext
-    for module_name, name in PLUGIN_CLIENT_FACTORIES:
+    for module_name, name in NEEDS_XLA:
         result[(module_name, name)] = _client.needs_xla(f"{module_name}.{name}")
     return result

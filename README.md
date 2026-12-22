@@ -21,9 +21,9 @@ on top of:
 
 - `jaxodide._native`: jaxlib's own host-side C++ (pytrees, configuration state, caches, the pretty printer, value
   canonicalization, `bytes_dtype`), compiled to a Pyodide extension of about 1.5 MB. See [`native/`](native/README.md).
-- Python stand-ins for the rest of what JAX needs while tracing (`jit`/`pjit`, `Array`, tracebacks), and an XLA
-  client with one host CPU device and its memories; everything that needs XLA is a placeholder, and lowering to
-  StableHLO raises.
+- Python stand-ins for the rest of what JAX needs while tracing (`jit`/`pjit`, `Array`, tracebacks), an XLA client
+  with one host CPU device and its memories, and jaxlib's sharding classes; everything else that needs XLA is a
+  placeholder, and lowering to StableHLO and putting arrays on the device raise.
 
 In Pyodide, JAX 0.12.2 needs ml_dtypes 0.7, which Pyodide 314 does not ship yet: install the wheel that
 `native/build_ml_dtypes.sh` builds together with jaxodide's own wheel, then `jax` and `opt_einsum` without

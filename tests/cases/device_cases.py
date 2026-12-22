@@ -1,14 +1,17 @@
 """Ask JAX about its devices and print the answers as JSON (last line of stdout).
 
 Run with real JAX on a CPU, or after `jaxodide.install()`: the two outputs must be identical, since jaxodide presents
-one host CPU device as jaxlib's CPU client does; only "lower" differs, since jaxodide cannot lower to StableHLO. Arrays
-(`x.devices()`, `x.sharding`) need computing, which is not implemented yet.
+one host CPU device as jaxlib's CPU client does. Only "lower" and "device_put" differ (`NEEDS_COMPUTING` in
+tests/test_jaxodide.py): jaxodide cannot lower to StableHLO and does not compute yet, so they raise. Arrays
+(`x.devices()`, `x.sharding`) need computing too.
 """
 import json
 import pickle
 
 import jax
 import jax.extend
+from jax.sharding import NamedSharding
+from jax.sharding import PartitionSpec as P
 from jaxlib import _jax
 
 
@@ -29,6 +32,36 @@ def device_list():
             device_list.default_memory_kind, device_list.memory_kinds, device_list.process_indices,
             device_list == _jax.DeviceList((first_device(),)),
             hash(device_list) == hash(_jax.DeviceList((first_device(),))), device_list == (first_device(),))
+
+
+def single_device_sharding(**kwargs):
+    return jax.sharding.make_single_device_sharding(first_device(), **kwargs)
+
+
+def named_sharding(**kwargs):
+    return NamedSharding(mesh(), P("x"), **kwargs)
+
+
+def sharding_properties(sharding):
+    # Not shard_shape, devices_indices_map or is_equivalent_to: they need XLA's HloSharding.
+    return (sharding.memory_kind, sharding.device_set, sharding.num_devices, sharding.is_fully_addressable,
+            sharding.is_fully_replicated, sharding.addressable_devices, sharding._internal_device_list,
+            sharding.with_memory_kind("pinned_host"))
+
+
+def sharding_equality():
+    return (single_device_sharding() == single_device_sharding(),
+            hash(single_device_sharding()) == hash(single_device_sharding()),
+            single_device_sharding() == single_device_sharding(memory_kind="device"),
+            single_device_sharding() == single_device_sharding(memory_kind="pinned_host"),
+            named_sharding() == named_sharding(), hash(named_sharding()) == hash(named_sharding()),
+            named_sharding() == NamedSharding(mesh(), P()), named_sharding() == single_device_sharding())
+
+
+def abstract_named_sharding():
+    abstract_mesh = jax.sharding.AbstractMesh((1,), ("x",))
+    sharding = NamedSharding(abstract_mesh, P("x"))
+    return sharding, sharding.memory_kind, NamedSharding(abstract_mesh, P("x"), memory_kind="pinned_host")
 
 
 def lower():
@@ -67,7 +100,26 @@ CASES = {
     "device_list_empty": lambda: (_jax.DeviceList(()), len(_jax.DeviceList(()))),
     "device_list_of_none": lambda: _jax.DeviceList((None,)),
     "unknown_platform": lambda: jax.devices("gpu"),
+    "single_device_sharding": single_device_sharding,
+    "single_device_sharding_pinned": lambda: single_device_sharding(memory_kind="pinned_host"),
+    "single_device_sharding_bogus": lambda: single_device_sharding(memory_kind="bogus"),
+    "single_device_sharding_properties": lambda: sharding_properties(single_device_sharding()),
     "mesh": mesh,
+    "named_sharding": named_sharding,
+    "named_sharding_unpinned": lambda: named_sharding(memory_kind="unpinned_host"),
+    "named_sharding_bogus": lambda: named_sharding(memory_kind="bogus"),
+    "named_sharding_bad_spec": lambda: NamedSharding(mesh(), P("y")),
+    "named_sharding_properties": lambda: sharding_properties(named_sharding()),
+    "sharding_equality": sharding_equality,
+    "sharding_pickle": lambda: [pickle.loads(pickle.dumps(sharding)) == sharding
+                                for sharding in (single_device_sharding(), named_sharding())],
+    "abstract_named_sharding": abstract_named_sharding,
+    "abstract_named_sharding_bogus": lambda: NamedSharding(jax.sharding.AbstractMesh((1,), ("x",)), P("x"),
+                                                           memory_kind="swap"),
+    "abstract_device_list": lambda: NamedSharding(jax.sharding.AbstractMesh((1,), ("x",)), P())._internal_device_list,
+    "sharding_types": lambda: (isinstance(named_sharding(), jax.sharding.Sharding),
+                               type(single_device_sharding()).__name__, type(named_sharding()).__module__),
+    "device_put": lambda: jax.device_put(1.0),
     "default_device": lambda: jax.config.jax_default_device,
     "lower": lower,
 }

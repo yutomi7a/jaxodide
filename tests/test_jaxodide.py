@@ -13,6 +13,8 @@ import numpy
 import pytest
 
 HERE = pathlib.Path(__file__).parent / "cases"
+# The cases of tests/cases/device_cases.py that give results with jaxlib and raise with jaxodide.
+NEEDS_COMPUTING = ("lower", "device_put")
 
 jax = pytest.importorskip("jax")
 pytestmark = pytest.mark.skipif(jax.__version__ != "0.12.2", reason="jaxodide follows jax 0.12.2 only")
@@ -64,15 +66,19 @@ def device_answers():
 def test_devices_match_jax(device_answers):
     expected, got = device_answers
     assert got.keys() == expected.keys()
-    for name in expected.keys() - {"lower"}:
+    for name in expected.keys() - set(NEEDS_COMPUTING):
         assert got[name] == expected[name], name
     assert expected["devices"] == "[CpuDevice(id=0)]"
+    assert expected["single_device_sharding"] == "SingleDeviceSharding(device=CpuDevice(id=0), memory_kind=device)"
 
 
-def test_lowering_raises(device_answers):
+def test_lowering_and_device_put_raise(device_answers):
     expected, got = device_answers
     assert expected["lower"].startswith("'module @jit__lambda")
     assert got["lower"].startswith("builtins.NotImplementedError: Lowering to StableHLO is not available in jaxodide")
+    assert expected["device_put"] == "Array(1., dtype=float32, weak_type=True)"
+    assert got["device_put"].startswith("builtins.NotImplementedError: jaxlib.xla_client.batched_device_put is not "
+                                        "available in jaxodide")
 
 
 def test_more_than_one_cpu_device_raises():

@@ -22,7 +22,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 ## Layout
 - `src/jaxodide/` `__init__.py` (`install(native=None)`), `_stub.py` (import hook, placeholders for jaxlib names),
   `_jaxlib.py` (stand-ins and `replacements(native)`, the map from `(module, name)` to what the stubs serve),
-  `_client.py` (the XLA client with one host CPU device: `Client`, `Device`, `Memory`, `DeviceList`)
+  `_client.py` (the XLA client with one host CPU device: `Client`, `Device`, `Memory`, `DeviceList`),
+  `_sharding.py` (jaxlib's sharding classes, onto which JAX moves its own methods)
 - `native/` jaxlib-wasm: jaxlib 0.12.2's host-side C++ and XLA's files at the commit JAX pins, mostly unchanged,
   `module.cc`, stand-in headers, `setup_toolchain.sh` / `build.sh` (Pyodide 314.0.8) and a smoke test in `native/test/`.
   Every change to a copied source must be listed in `native/README.md`.
