@@ -55,4 +55,5 @@ JAX release, take both from that release: jaxlib's files from its tag, XLA's fro
 | `module.cc` (new) | Puts the submodules together. The canonicalize bindings are copied from `jaxlib/jax.cc` and `jaxlib/jax_jit.cc` |
 | Stand-in headers (new) | `jaxlib/pytree.pb.h` (a forward declaration), `xla/pjrt/exceptions.h` (`XlaRuntimeError` only), `tsl/profiler/lib/traceme.h` (a no-op `TraceMe`), `tsl/platform/platform.h` (empty) |
 
-The jaxlib and XLA sources are under the Apache License 2.0, as stated at the top of each file.
+The jaxlib and XLA sources are under the Apache License 2.0, as stated at the top of each file, like the rest of
+jaxodide (`../LICENSE`).
