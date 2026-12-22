@@ -9,9 +9,9 @@ Two kinds of replacement:
   partition specs, and tracebacks.
 
 The XLA client is a stand-in with one host CPU device (`_client.py`); the factories of other clients and the functions
-that put arrays on a device raise (`NEEDS_XLA`). The sharding classes are ported from jaxlib's C++ (`_sharding.py`),
-except `GSPMDSharding`, which like `ArrayImpl` is `None`, so that JAX uses its own Python class. Every other jaxlib
-name is a placeholder from `_stub.py`.
+that put arrays on a device raise (`NEEDS_XLA`). The sharding classes are ported from jaxlib's C++, with XLA's
+HloSharding for the shardings of one device (`_sharding.py`); `ArrayImpl` is `None`, so that JAX uses its own Python
+class. Every other jaxlib name is a placeholder from `_stub.py`.
 """
 from __future__ import annotations
 
@@ -290,11 +290,13 @@ def replacements(native: Any) -> dict[tuple[str, str], Any]:
             if not name.startswith("__"):
                 result[(module_name, name)] = getattr(submodule, name)
     for module_name in ("jaxlib._jax", "jaxlib.xla_client"):
-        for name in ("Sharding", "SingleDeviceSharding", "NamedSharding"):
+        for name in ("Sharding", "SingleDeviceSharding", "NamedSharding", "GSPMDSharding"):
             result[(module_name, name)] = getattr(_sharding, name)
-    # None makes JAX keep its own Python class (`util.use_cpp_class`): GSPMDSharding needs XLA's HloSharding.
-    for name in ("GSPMDSharding", "ArrayImpl"):
-        result[("jaxlib.xla_client", name)] = None
+    for module_name in ("jaxlib._hlo", "jaxlib.xla_client"):
+        for name in ("HloSharding", "OpSharding"):
+            result[(module_name, name)] = getattr(_sharding, name)
+    # None makes JAX keep its own Python class (`util.use_cpp_class`).
+    result[("jaxlib.xla_client", "ArrayImpl")] = None
     for module_name in ("jaxlib._jax", "jaxlib.xla_client"):
         for name in ("Client", "Device", "Memory", "DeviceList", "JaxRuntimeError"):
             result[(module_name, name)] = getattr(_client, name)

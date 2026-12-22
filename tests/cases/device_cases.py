@@ -43,10 +43,43 @@ def named_sharding(**kwargs):
 
 
 def sharding_properties(sharding):
-    # Not shard_shape, devices_indices_map or is_equivalent_to: they need XLA's HloSharding.
     return (sharding.memory_kind, sharding.device_set, sharding.num_devices, sharding.is_fully_addressable,
             sharding.is_fully_replicated, sharding.addressable_devices, sharding._internal_device_list,
-            sharding.with_memory_kind("pinned_host"))
+            sharding.with_memory_kind("pinned_host"), sharding._to_xla_hlo_sharding(2),
+            sharding.devices_indices_map((4, 2)), sharding.addressable_devices_indices_map((4, 2)),
+            sharding.shard_shape((4, 2)), sharding.shard_shape(()))
+
+
+def hlo_shardings():
+    from jax._src.lib import xla_client as xc
+
+    answers = {}
+    for kind in ("replicate", "manual", "unknown", "unreduced"):
+        hlo_sharding = getattr(xc.HloSharding, kind)()
+        answers[kind] = (hlo_sharding, [getattr(hlo_sharding, name)() for name in (
+            "is_manual", "is_maximal", "is_replicated", "is_tile_assignment_iota", "is_tiled", "is_unknown",
+            "is_unreduced", "num_devices", "num_dimensions", "reduction_op", "replicate_on_last_tile_dim",
+            "subgroup_types", "tile_assignment_devices", "tile_assignment_dimensions", "to_string",
+            "tuple_elements")], hlo_sharding.v3_to_v2_sharding() == hlo_sharding,
+                         hlo_sharding == xc.HloSharding.replicate(),
+                         hash(hlo_sharding) == hash(getattr(xc.HloSharding, kind)()))
+    reduced = xc.HloSharding.replicate()
+    reduced.set_reduction_op(1)
+    answers["reduced"] = (reduced, reduced.reduction_op(), reduced == xc.HloSharding.replicate())
+    answers["types"] = ({name: member.value for name, member in xc.OpSharding.Type.__members__.items()},
+                        {name: member.value for name, member in xc.OpSharding.ShardGroupType.__members__.items()},
+                        repr(xc.OpSharding.Type.MANUAL), str(xc.OpSharding.Type.MANUAL),
+                        f"{xc.OpSharding.ShardGroupType.AS}", xc.OpSharding.Type(4), str(xc.HloSharding))
+    return answers
+
+
+def gspmd_sharding():
+    from jax._src.sharding_impls import GSPMDSharding
+
+    sharding = GSPMDSharding.get_replicated((first_device(),))
+    return (sharding, sharding.memory_kind, sharding._internal_device_list, sharding.is_fully_replicated,
+            sharding.devices_indices_map((4, 2)), sharding == GSPMDSharding.get_replicated((first_device(),)),
+            sharding.is_equivalent_to(single_device_sharding(), 2))
 
 
 def sharding_equality():
@@ -55,7 +88,9 @@ def sharding_equality():
             single_device_sharding() == single_device_sharding(memory_kind="device"),
             single_device_sharding() == single_device_sharding(memory_kind="pinned_host"),
             named_sharding() == named_sharding(), hash(named_sharding()) == hash(named_sharding()),
-            named_sharding() == NamedSharding(mesh(), P()), named_sharding() == single_device_sharding())
+            named_sharding() == NamedSharding(mesh(), P()), named_sharding() == single_device_sharding(),
+            named_sharding().is_equivalent_to(single_device_sharding(), 2),
+            single_device_sharding().is_equivalent_to(named_sharding(), 2))
 
 
 def abstract_named_sharding():
@@ -111,6 +146,8 @@ CASES = {
     "named_sharding_bad_spec": lambda: NamedSharding(mesh(), P("y")),
     "named_sharding_properties": lambda: sharding_properties(named_sharding()),
     "sharding_equality": sharding_equality,
+    "hlo_shardings": hlo_shardings,
+    "gspmd_sharding": gspmd_sharding,
     "sharding_pickle": lambda: [pickle.loads(pickle.dumps(sharding)) == sharding
                                 for sharding in (single_device_sharding(), named_sharding())],
     "abstract_named_sharding": abstract_named_sharding,

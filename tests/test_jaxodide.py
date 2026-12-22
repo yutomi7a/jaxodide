@@ -88,6 +88,32 @@ def test_more_than_one_cpu_device_raises():
     assert "jaxodide presents one host CPU device; jax_num_cpu_devices=2 is not supported" in process.stdout
 
 
+def test_tiled_hlo_shardings_raise():
+    # Tiles need more than one device; the protobuf messages need XLA. jaxlib gives results for these.
+    code = _INSTALL + """
+import jax
+from jax._src.lib import xla_client as xc
+from jax._src.sharding_impls import GSPMDSharding
+for make in (lambda: xc.HloSharding.iota_tile(dims=[2]), lambda: xc.OpSharding(),
+             lambda: xc.HloSharding.replicate().to_proto(),
+             lambda: GSPMDSharding(xc.DeviceList(()), xc.HloSharding.replicate())):
+    try:
+        print(make())
+    except (NotImplementedError, ValueError) as error:
+        print(type(error).__name__, error)
+"""
+    process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert process.stdout.splitlines() == [
+        "NotImplementedError jaxlib.xla_client.HloSharding.iota_tile is not available in jaxodide: it is part of "
+        "jaxlib that needs XLA",
+        "NotImplementedError jaxlib.xla_client.OpSharding is not available in jaxodide: it is part of jaxlib that "
+        "needs XLA",
+        "NotImplementedError jaxlib.xla_client.HloSharding.to_proto is not available in jaxodide: it is part of "
+        "jaxlib that needs XLA",
+        "ValueError Devices given to GSPMDSharding must not be empty",
+    ]
+
+
 class _Incomparable:
     def __hash__(self):
         return 0
