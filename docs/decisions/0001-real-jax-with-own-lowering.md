@@ -72,12 +72,46 @@ Its back end, jax2onnx, was the problem (all measured on 2026-12-22, Pyodide 314
    operations, comparisons, select, add, sub, mul, div, max, min, sqrt), and goes to onnxruntime otherwise, including
    heavy operations such as `dot_general`, which NumPy runs 30 times slower in Pyodide.
 6. **Runtime.** onnxruntime sessions are created without the CPU memory arena, their number is bounded, and a model is
-   never kept only because of its shape. The runtime is shared with jaxort or kept in step with it (see the open
-   questions).
+   never kept only because of its shape. jaxodide starts from a copy of jaxort's ONNX writer and runtime (decided on
+   2026-12-22; see "Sharing with jaxort" below).
 7. **Testing.** As before: every case runs on real JAX and on jaxodide in CPython (with jaxlib's own compiled modules)
    and in Pyodide, comparing jaxprs and values, with edge inputs including integer division by 0 and INT_MIN / -1 and
    subnormals. JAX's own test files run on jaxodide one at a time under a memory cap, against a list of tests known to
    pass that may only grow.
+
+## Sharing with jaxort
+
+Decided on 2026-12-22: jaxodide copies jaxort's ONNX writer (`_onnx.py`, 167 lines) and runtime (`_runtime.py`, 274
+lines) instead of depending on jaxort, and moves the runtime to a package shared by both projects once the conditions
+below are met.
+
+Why a copy first:
+
+- jaxodide's needs already differ from jaxort's and are not settled: opset 26 rather than 18 (BitCast), more dtypes
+  (float16, bfloat16, uint64, complex) and onnxruntime-web 1.31.1 rather than 1.23.2. A shared interface now would fix
+  these differences before they are understood.
+- Start-up time is a design goal. Importing `jaxort._runtime` runs `jaxort/__init__.py` and loads 52 modules of jaxort
+  (about 80 ms in CPython, more in Pyodide), for a runtime that itself needs only the writer and NumPy.
+- jaxort is not on PyPI yet, and depending on its private modules is what the previous attempt did; changes in jaxort
+  (the missing uint64, the memory arena) then surfaced only inside jaxodide.
+- The two files are about 440 lines, so keeping a copy in step costs little.
+
+How the copy is kept:
+
+- Each copied file states the jaxort commit it was copied from, and jaxodide changes it freely from there.
+- A fix to the runtime that applies to both projects is made in both, and each commit names the other. Fixes known so
+  far that the copy must include or that are open in both: sessions without the CPU memory arena (jaxort ef77e5f9);
+  a bound on the sessions a jitted function keeps alive; uint64 tensors on onnxruntime-web; the thread pool per
+  onnxruntime session (5 threads here; one thread made heavy work 2 to 5.7 times slower).
+
+When to move the runtime to a shared package (the first that happens):
+
+- The same runtime fix has had to be made in both projects for the second time.
+- The two runtimes have the same interface: the same backends, the same session options and the same way of passing
+  arrays, so that one package serves both without options that only one project uses.
+
+The ONNX writer stays copied even then, unless the two writers have also converged: it is small, and jaxodide's opset
+and dtypes are what it changes for.
 
 ## Consequences
 
@@ -101,11 +135,6 @@ Its back end, jax2onnx, was the problem (all measured on 2026-12-22, Pyodide 314
 
 ## Open questions
 
-- **Sharing with jaxort.** jaxodide needs an ONNX writer (jaxort's is 167 lines, opset 18, eight dtypes, Loop / If
-  bodies) and a runtime (jaxort's is 274 lines: session cache, onnxruntime and onnxruntime-web backends). jaxort's
-  ADR leaves the choice to jaxodide. The options are to depend on jaxort through a public API that jaxort would add,
-  to depend on its private modules as the previous attempt did, or to copy them. Copying the writer and depending on a
-  public runtime would keep fixes such as the arena in one place.
 - **Opset.** jaxort writes opset 18. `bitcast_convert_type` (used by JAX's float samplers) needs BitCast from opset 26,
   which onnxruntime-web 1.31.1 runs. The writer needs more dtypes too (float16, bfloat16, int16, uint16, uint64,
   complex), each of which has to be checked in both onnxruntime and onnxruntime-web.
