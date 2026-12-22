@@ -7,10 +7,11 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 
 ## Status
 - Started again from scratch on 2026-12-22, from jaxort and jaxlib-wasm only. There is no code yet.
-- The design is ADR 0001 (`docs/decisions/0001-real-jax-with-own-lowering.md`), still *proposed*: its open questions
-  (the opset, eager arithmetic in NumPy, the JAX release) are the user's to decide. Do not build on an open question
-  as if it were settled. Decided: jaxodide copies jaxort's ONNX writer and runtime (see the ADR for when the runtime
-  moves to a shared package, and the fixes to keep in step).
+- The design is ADR 0001 (`docs/decisions/0001-real-jax-with-own-lowering.md`), still *proposed* as a whole. Decided
+  on 2026-12-22: the latest JAX release (0.12.2, with jaxlib-wasm rebuilt from its sources), ONNX opset 26, eager
+  primitives in NumPy wherever NumPy can compute them (a few ulp from jit for exp, log and the like, documented), and
+  a copy of jaxort's ONNX writer and runtime (see the ADR for when the runtime moves to a shared package). New open
+  questions are the user's to decide; do not build on one as if it were settled.
 - The previous attempt exported jaxprs with jax2onnx. It is archived as `yutomi7a/jaxodide-jax2onnx`, with a local
   checkout in `../jaxodide-jax2onnx`. Its front end (jaxlib-wasm in `native/`, the import hook in `_stub.py`, the
   stand-ins in `_jaxlib.py`) and its tests are the material to carry over; read them there.

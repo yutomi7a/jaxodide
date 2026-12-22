@@ -52,8 +52,10 @@ Its back end, jax2onnx, was the problem (all measured on 2026-12-22, Pyodide 314
 
 ## Decision (proposed)
 
-1. **Front end.** The real `jax` package, one pinned release (0.12.1 to start), unchanged. jaxlib is replaced as in
-   the previous attempt: the import hook and placeholders, jaxlib-wasm (jaxlib's host-side C++ built for Pyodide) and
+1. **Front end.** The real `jax` package, unchanged, in its latest release (decided on 2026-12-22): 0.12.2, released
+   on 2026-12-21. jaxlib's host-side code must match JAX's release exactly, so jaxlib-wasm is rebuilt from the
+   `jax-v0.12.2` sources (the previous attempt's are 0.12.1), and jaxodide moves to each new release of JAX in the same
+   way. jaxlib is replaced as in the previous attempt: the import hook and placeholders, jaxlib-wasm (jaxlib's host-side C++ built for Pyodide) and
    Python stand-ins. These parts are carried over from `jaxodide-jax2onnx` with its fixes (the backend client
    factories raise; the array type is registered for `add_any`; weak references).
 2. **One place for JAX internals.** Every private JAX function or registry jaxodide replaces or uses is reached
@@ -64,13 +66,20 @@ Its back end, jax2onnx, was the problem (all measured on 2026-12-22, Pyodide 314
    transcendental functions), the difference is measured and documented. jaxodide lowers the jaxprs inside higher-order
    primitives itself: `jit` and custom derivative calls are inlined, `scan` / `while` become ONNX Loop, `cond` becomes
    If (or Where when every branch is cheap). Typed PRNG keys cross models as their uint32 data, and `threefry2x32` is
-   lowered from uint32 operations (jaxort already computes it bit-exactly).
+   lowered from uint32 operations (jaxort already computes it bit-exactly). Models use ONNX opset 26 (decided on
+   2026-12-22): `bitcast_convert_type`, which JAX's float samplers use, needs BitCast from that opset, and
+   onnxruntime-web 1.31.1 runs it. The copied writer moves from opset 18 to 26 and gains the dtypes JAX uses (float16,
+   bfloat16, int16, uint16, uint64, complex), each checked in onnxruntime and onnxruntime-web.
 4. **Order of work.** The 75 primitives above first, ordered by use; then the rest of lax proper, special functions,
    random and linear algebra as programs need them. JAX's own tests measure coverage.
 5. **Execution.** A jitted function is one ONNX model per closed jaxpr, cached weakly by the jaxpr. Eager dispatch of a
-   single primitive is evaluated with NumPy where NumPy gives onnxruntime's bits (data movement, integer and bit
-   operations, comparisons, select, add, sub, mul, div, max, min, sqrt), and goes to onnxruntime otherwise, including
-   heavy operations such as `dot_general`, which NumPy runs 30 times slower in Pyodide.
+   single primitive is evaluated with NumPy wherever NumPy can compute it (decided on 2026-12-22), except heavy
+   operations such as `dot_general` and convolutions, which go to onnxruntime because NumPy runs them 30 times slower
+   in Pyodide. Eager and jit then give the same bits for data movement, integer and bit operations, comparisons,
+   select, and the operations IEEE 754 rounds correctly (add, sub, mul, div, sqrt). For functions such as exp, log,
+   sin, tanh and pow, NumPy and onnxruntime use different implementations, so eager and jit may differ by a few ulp,
+   as eager and jit may in JAX itself (XLA fuses and contracts operations under jit). The difference is measured per
+   primitive and documented, and tests compare eager results of those primitives with a stated tolerance.
 6. **Runtime.** onnxruntime sessions are created without the CPU memory arena, their number is bounded, and a model is
    never kept only because of its shape. jaxodide starts from a copy of jaxort's ONNX writer and runtime (decided on
    2026-12-22; see "Sharing with jaxort" below).
@@ -117,27 +126,25 @@ and dtypes are what it changes for.
 
 - Each primitive costs one lowering and its tests. Differentiation, batching and the jnp API come from JAX; jaxort
   pays for each operation three times (a constant path, a traced path and a differentiation rule per ONNX op).
-- jaxodide is tied to one JAX release and to private JAX functions. Each upgrade has to rebuild jaxlib-wasm and walk the
-  list from decision 2.
+- jaxodide supports one JAX release at a time, the latest, and depends on private JAX functions. Each new release
+  means rebuilding jaxlib-wasm and walking the list from decision 2, and releases are frequent: 0.12.0, 0.12.0.1,
+  0.12.1 and 0.12.2 came out between 2026-10-19 and 2026-12-21.
 - Start-up is JAX's import plus jaxlib-wasm. JAX's import time in Pyodide has not been measured yet; it bounds what
   jaxodide can reach without jax2onnx.
 - Download is JAX (pure Python) plus the 1.5 MB extension; no onnx, onnx_ir or jax2onnx.
 - Results follow onnxruntime's floating point, not XLA's: subnormals are kept and transcendental functions differ by a
-  few ulp. jaxodide documents this rather than hiding it behind test tolerances.
+  few ulp. Eager results of those functions come from NumPy and may differ from jit's by a few ulp. jaxodide documents
+  this rather than hiding it behind test tolerances.
 
 ## Milestones (proposed)
 
-1. Skeleton: the front end carried over; `jax.make_jaxpr` works in CPython (with jaxlib's modules) and in Pyodide
-   (with jaxlib-wasm). Measure JAX's import time in Pyodide.
+1. Skeleton: jaxlib-wasm rebuilt from the `jax-v0.12.2` sources and the front end carried over; `jax.make_jaxpr`
+   works in CPython (with jaxlib's modules) and in Pyodide (with jaxlib-wasm). Measure JAX's import time in Pyodide.
 2. Elementwise operations, data movement and reductions lowered; the eager NumPy path; first JAX test files.
 3. Control flow (`scan`, `while`, `cond`) and random numbers; memo's models run unchanged.
 4. Coverage driven by JAX's test files and by the programs jaxodide is meant to run.
 
 ## Open questions
 
-- **Opset.** jaxort writes opset 18. `bitcast_convert_type` (used by JAX's float samplers) needs BitCast from opset 26,
-  which onnxruntime-web 1.31.1 runs. The writer needs more dtypes too (float16, bfloat16, int16, uint16, uint64,
-  complex), each of which has to be checked in both onnxruntime and onnxruntime-web.
-- **Eager arithmetic in NumPy.** Moving add, mul and the like to NumPy keeps onnxruntime's bits on CPython. Whether
-  NumPy in Pyodide agrees with onnxruntime-web has not been measured.
-- **Which JAX release.** 0.12.1 matches the jaxlib-wasm sources at hand. A later release means rebuilding them first.
+None at the moment. The questions this ADR first left open (sharing with jaxort, the opset, eager arithmetic in NumPy,
+the JAX release) were decided on 2026-12-22 and are recorded above.
