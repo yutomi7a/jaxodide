@@ -50,3 +50,21 @@ def differences(expected_result: list | str, got_result: list | str, max_ulps: i
     if not wrong.any():
         return []
     return [f"{int(wrong.sum())} values differ, such as {expected[wrong][:4]} != {got[wrong][:4]}"]
+
+
+def contraction_differences(expected_result: list | str, got_result: list | str, scale_result: list | None,
+                            factor: float) -> list[str]:
+    """What differs in a contraction's result: integers must be equal, and floats within `factor` * eps * scale,
+    where `scale` is the sum of the magnitudes of the products (the standard bound of a dot product's rounding
+    error; XLA and onnxruntime sum in different orders)."""
+    if isinstance(expected_result, str) or isinstance(got_result, str) or scale_result is None:
+        return differences(expected_result, got_result)
+    expected, got = decode(expected_result), decode(got_result)
+    if (expected.dtype, expected.shape) != (got.dtype, got.shape):
+        return [f"{expected.dtype}{list(expected.shape)} != {got.dtype}{list(got.shape)}"]
+    scale = decode(scale_result)
+    bound = factor * float(ml_dtypes.finfo(expected.dtype).eps) * scale
+    wrong = ~(np.abs(expected.astype(np.float64) - got.astype(np.float64)) <= bound)
+    if not wrong.any():
+        return []
+    return [f"{int(wrong.sum())} values differ beyond the bound, such as {expected[wrong][:4]} != {got[wrong][:4]}"]

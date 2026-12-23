@@ -46,6 +46,9 @@ def nodes_for(op_type: str, element_type: int) -> tuple[list, list, int, int]:
                  ("Reshape", ["value_row", "scalar"], ["value"], {}), ("Pad", ["x", "pads", "value"], ["z"], {})]
         initializers += [("first", np.array([0, 0], np.int64)), ("first_end", np.array([1, 1], np.int64)),
                          ("scalar", np.zeros(0, np.int64))]
+    elif op_type == "MatMul":
+        nodes = [("Transpose", ["y"], ["y_transposed"], {"perm": [1, 0]}),
+                 ("MatMul", ["x", "y_transposed"], ["z"], {})]
     elif op_type == "ScatterND":
         initializers.append(("indices", np.array([[1], [0]], np.int64)))
         nodes = [("ScatterND", ["x", "indices", "y"], ["z"], {})]

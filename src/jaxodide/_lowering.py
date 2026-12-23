@@ -75,6 +75,7 @@ KERNELS: dict[str, frozenset[np.dtype]] = {
     "Transpose": _names(_ALL), "Concat": _names(_ALL), "Slice": _names(_ALL),
     "Pad": _names(_FLOAT, "int8 int32 int64 uint8 uint32 uint64 bool"),
     "ScatterND": _names(_ALL),  # without a reduction
+    "MatMul": _names(_FLOAT, "int32 int64 uint32 uint64"),
 }
 
 # Kernels that onnxruntime has but jaxodide does not use, because they give wrong results. Where's float kernels give
@@ -709,6 +710,55 @@ def _dynamic_update_slice(graph: Graph, equation: Equation, inputs: list[str]) -
     positions = graph.op("Add", [graph.constant(grid, np.int64), starts])
     return [graph.move("ScatterND", [operand, update], dtype,
                        build=lambda moved: [moved[0], positions, moved[1]])]
+
+
+# ---------------------------------------------------------------- contractions
+
+
+# The dtype dot_general accumulates in, where it is not the result's own: float32 for the 16-bit floats, as XLA's CPU
+# backend computes them; for small integers and bool, integers whose wrapping products give the same bits once cast
+# back (bool: a sum that is not 0 is true).
+_DOT_DTYPES = {np.dtype(narrow): np.dtype(wide) for narrow, wide in (
+    ("float16", "float32"), (ml_dtypes.bfloat16, "float32"), ("int8", "int32"), ("int16", "int32"),
+    ("uint8", "uint32"), ("uint16", "uint32"), ("bool", "int32"))}
+
+
+@rule("dot_general")
+def _dot_general(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """Each operand transposed to (batch, free, contracting) and (batch, contracting, free), reshaped to three
+    dimensions for MatMul, and the product reshaped to XLA's order: batch, then lhs free, then rhs free dimensions."""
+    (lhs_contracting, rhs_contracting), (lhs_batch, rhs_batch) = equation.params["dimension_numbers"]
+    lhs_aval, rhs_aval = equation.in_avals
+    out_dtype = np.dtype(equation.out_avals[0].dtype)
+    compute_dtype = _DOT_DTYPES.get(out_dtype, out_dtype)
+    if compute_dtype not in KERNELS["MatMul"]:
+        raise LoweringError(f"onnxruntime has no MatMul for {out_dtype}")
+    lhs_shape, rhs_shape = lhs_aval.shape, rhs_aval.shape
+    lhs_free = [axis for axis in range(len(lhs_shape)) if axis not in (*lhs_contracting, *lhs_batch)]
+    rhs_free = [axis for axis in range(len(rhs_shape)) if axis not in (*rhs_contracting, *rhs_batch)]
+
+    def size(shape: Sequence[int], axes: Sequence[int]) -> int:
+        return int(np.prod([shape[axis] for axis in axes], dtype=np.int64))
+
+    def arranged(value: str, aval: Any, order: list[int], three: list[int]) -> str:
+        value = graph.cast(value, np.dtype(aval.dtype), compute_dtype)
+        if order != sorted(order):
+            value = graph.op("Transpose", [value], {"perm": order})
+        return reshape(graph, value, three)
+
+    if size(lhs_shape, lhs_contracting) == 0:  # a sum of nothing; onnxruntime's MatMul fails on it for uint32
+        shape = equation.out_avals[0].shape
+        return [graph.move("Expand", [graph.constant(0, out_dtype)], out_dtype, [shape_constant(graph, shape)],
+                           data_last=False)]
+    batch = size(lhs_shape, lhs_batch)
+    lhs = arranged(inputs[0], lhs_aval, [*lhs_batch, *lhs_free, *lhs_contracting],
+                   [batch, size(lhs_shape, lhs_free), size(lhs_shape, lhs_contracting)])
+    rhs = arranged(inputs[1], rhs_aval, [*rhs_batch, *rhs_contracting, *rhs_free],
+                   [batch, size(rhs_shape, rhs_contracting), size(rhs_shape, rhs_free)])
+    product = reshape(graph, graph.op("MatMul", [lhs, rhs]), equation.out_avals[0].shape)
+    if out_dtype == np.bool_:
+        return [graph.op("Not", [graph.op("Equal", [product, graph.constant(0, compute_dtype)])])]
+    return [graph.cast(product, compute_dtype, out_dtype)]
 
 
 @rule("copy", "copy_p")

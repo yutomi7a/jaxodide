@@ -5,7 +5,7 @@ that XLA's CPU backend flushes to zero, the sign and payload of NaNs, and for tr
 """
 import numpy as np
 import pytest
-from compare import differences, ulps
+from compare import contraction_differences, differences, ulps
 from test_jaxodide import _run
 
 # The most ulp each transcendental primitive is off on the edge values of tests/cases/elementwise_cases.py (measured
@@ -91,3 +91,39 @@ def test_comparison_tells_negative_from_positive_zero():
     assert differences(_encoded(np.nan), _encoded(-np.nan)) == []  # NaN signs are not compared
     assert differences(_encoded(0.0), _encoded(1e-45)) == []  # a subnormal XLA flushes to zero
     assert differences(_encoded(-0.0), _encoded(1e-45)) != []  # but not one of the other sign
+
+
+# dot_general's float results may differ from XLA's by this many eps times the sum of the products' magnitudes:
+# measured on tests/cases/dot_cases.py on 2026-12-23, at most 1.47 (float32, a sum of 300 products) and 0.64 (float64);
+# float16 and bfloat16, accumulated in float32 by both, were equal.
+DOT_ERROR_FACTOR = 2.0
+
+
+def check_contractions_match_jax(expected: dict, got: dict) -> None:
+    assert got.keys() == expected.keys()
+    wrong = {}
+    for case in expected:
+        for mode in ("jit", "eager"):
+            found = contraction_differences(expected[case][mode], got[case][mode], expected[case].get("scale"),
+                                            DOT_ERROR_FACTOR)
+            if found:
+                wrong[f"{case} ({mode})"] = found[0]
+    assert wrong == {}
+
+
+def test_dot_general_matches_jax():
+    expected, got = _run("dot_cases.py", stand_in=False), _run("dot_cases.py", stand_in=True)
+    assert len(expected) == 111
+    assert [case for case, results in expected.items() if isinstance(results["jit"], str)] == []
+    check_contractions_match_jax(expected, got)
+
+
+def test_contraction_bound():
+    def encoded(*values: float, dtype: np.typing.DTypeLike = np.float32) -> list:
+        array = np.array(values, dtype)
+        return [str(array.dtype), list(array.shape), array.tobytes().hex()]
+    eps = float(np.finfo(np.float32).eps)
+    scale = encoded(10.0, dtype=np.float64)
+    assert contraction_differences(encoded(1.0), encoded(1.0 + 15 * eps), scale, 2.0) == []
+    assert contraction_differences(encoded(1.0), encoded(1.0 + 25 * eps), scale, 2.0) != []
+    assert contraction_differences(encoded(3, dtype=np.int32), encoded(4, dtype=np.int32), None, 2.0) != []

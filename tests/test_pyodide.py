@@ -13,7 +13,7 @@ import subprocess
 
 import pytest
 from test_jaxodide import ARRAY_ERROR, ARRAY_NEEDS_COMPUTING, NEEDS_COMPUTING, _run
-from test_compute import check_matches_jax
+from test_compute import check_contractions_match_jax, check_matches_jax
 from test_lowering import check_kernels
 from test_runtime import check_round_trips
 
@@ -183,3 +183,8 @@ def test_data_movement_matches_jax(wheels: tuple[pathlib.Path, pathlib.Path]) ->
     got, _ = _run_web(wheels, "movement_cases.py")
     expected = _run("movement_cases.py", stand_in=False)
     assert {case: results for case, results in got.items() if results != expected[case]} == {}
+
+
+def test_dot_general_matches_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "dot_cases.py")
+    check_contractions_match_jax(_run("dot_cases.py", stand_in=False), got)
