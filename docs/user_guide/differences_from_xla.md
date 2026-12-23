@@ -1,0 +1,64 @@
+# Differences from XLA
+
+jaxodide's results are compared value by value, by their bytes, with what real JAX computes with XLA's CPU backend.
+Each primitive follows XLA's semantics, including the edge cases: integer division by zero, `INT_MIN / -1`,
+conversions that saturate, NaN propagation, and the sign of -0.0. Where jaxodide still differs, the difference is
+measured and listed here; the tests allow exactly these and no others.
+
+## Subnormal numbers are kept
+
+XLA's CPU backend flushes subnormal numbers (those below the smallest normal number, such as `1e-40` in float32) to
+zero, as inputs and as results. onnxruntime and NumPy keep them, and so does jaxodide:
+
+<!-- jaxodide only -->
+```python
+import jaxodide
+jaxodide.install()
+import jax
+import numpy as np
+
+print(jax.jit(lambda x: x * 3.0)(np.float32(1e-40)))
+```
+
+```
+2.99998e-40
+```
+
+On JAX this prints `0.0`.
+
+## Transcendental functions differ by a few ulp
+
+onnxruntime and NumPy compute these functions with other implementations than XLA's. On the edge values of
+jaxodide's tests (float16 to float64), the largest differences from XLA are:
+
+| Function | ulp |
+|---|---:|
+| `exp`, `log`, `pow` | 1 |
+| `sin`, `tanh` | 2 |
+| `cos` | 4 |
+
+Every other elementwise primitive gives XLA's bits exactly, jitted and eager. Jitted results come from onnxruntime
+and eager ones from NumPy, so for these functions eager and jitted results may also differ from each other by a few
+ulp, as they may in JAX itself.
+
+## Sums depend on the order of addition
+
+XLA and onnxruntime add the terms of a sum in different orders, so float results of `dot_general` (`jnp.dot`,
+`matmul`, `einsum`) and of `reduce_sum` and `reduce_prod` (`jnp.sum`, `mean`, `prod`) differ in their last bits. The
+tests bound the difference by the standard error bound of a sum: 2 times the dtype's epsilon times the sum of the
+terms' magnitudes. The largest differences measured are 1.47 (`dot_general`, float32, 300 terms) and 0.92 (sums,
+float32) times epsilon times that sum. Integer results are exact and wrap around as XLA's do.
+
+**float16 and bfloat16 sums are computed in float32.** XLA's CPU backend adds them in their own precision, which
+loses more: 4096 times float16 `0.1` is 408.2 on XLA and 409.5 on jaxodide (409.6 exactly). `jnp.sum` and
+`jnp.mean` convert 16-bit floats to float32 themselves, so this shows only in `lax.reduce_sum` and in sums JAX's
+transformations make, such as the gradients of 16-bit computations.
+
+The order of addition also shows in long computations: after 100 steps of training, the loss of the network in
+JAX's [pytrees tutorial](https://docs.jax.dev/en/latest/101/pytrees.html) is 0.40110114 on JAX and 0.4011011 on
+jaxodide.
+
+## NaN signs and payloads
+
+StableHLO does not specify the sign or the payload of a NaN that an operation produces, and they may differ from
+XLA's. The tests do not compare them.

@@ -41,5 +41,11 @@ markdown_extensions:
 
 nav:
   - Home: index.md
+  - User guide:
+      - Getting started: user_guide/getting_started.md
+      - In the browser: user_guide/browser.md
+      - Status: user_guide/status.md
+      - Differences from XLA: user_guide/differences_from_xla.md
+      - Performance and memory: user_guide/performance.md
   - Developer guide:
       - "Decision 0001: real JAX, own lowering": decisions/0001-real-jax-with-own-lowering.md

@@ -1,0 +1,66 @@
+# Status
+
+jaxodide is work in progress. Everything JAX does in Python works as in JAX, since it is JAX's own code: tracing,
+`jax.make_jaxpr`, `jit`, `grad`, `vmap`, pytrees, custom derivatives, configuration and error messages. What is
+being built is the computing: each primitive of JAX's jaxprs needs a lowering to ONNX (for `jit`) and a NumPy rule
+(for eager use).
+
+## What computes
+
+As of 2026-12-23:
+
+- **Elementwise**: arithmetic (`add`, `sub`, `mul`, `div`, `rem`, `pow`, `integer_pow`, `max`, `min`, `neg`, `abs`,
+  `sign`, `square`), `exp`, `log`, `sin`, `cos`, `tanh`, `sqrt`, `floor`, `ceil`, `round`, comparisons, logical and
+  bitwise operations, shifts, `population_count`, `clz`, `select_n`, `convert_element_type` and
+  `bitcast_convert_type`.
+- **Data movement**: `broadcast_in_dim`, `reshape`, `squeeze`, `transpose`, `concatenate`, `slice`, `rev`, `split`,
+  `pad`, `iota`, `dynamic_slice` and `dynamic_update_slice`.
+- **Reductions**: sums, products, maxima and minima, `all`, `any`, `argmax` and `argmin`.
+- **Contractions**: `dot_general` (`jnp.dot`, `matmul`, `einsum`).
+
+In every dtype JAX has, except complex: float16, bfloat16, float32, float64, the signed and unsigned integers of 8 to
+64 bits, and bool; with `jax_enable_x64` too.
+
+The [target set](../decisions/0001-real-jax-with-own-lowering.md#target) measures progress: of the docstring examples
+of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 222 of 480 pass on jaxodide; of
+JAX's tutorial pages, 1 of 17 (`101/pytrees.md`).
+
+## What does not compute yet
+
+A primitive without a lowering raises `NotImplementedError` (jaxodide's `LoweringError`) when it is computed, and
+says which primitive it is:
+
+<!-- jaxodide only -->
+```python
+import jaxodide
+jaxodide.install()
+import jax.numpy as jnp
+
+try:
+    jnp.sort(jnp.array([3.0, 1.0, 2.0]))
+except NotImplementedError as error:
+    print(str(error).splitlines()[0])
+```
+
+```
+jaxodide cannot lower the primitive sort to ONNX yet
+```
+
+The main gaps, roughly in the order they will be filled:
+
+- **Random numbers**: `jax.random.key` and `PRNGKey` work; functions that take keys (`split`, `uniform`, `normal`
+  ...) do not yet.
+- **More elementwise functions**: `erf_inv`, `atan2`, `log1p`, `expm1`, `tan`, the inverse trigonometric and
+  hyperbolic functions, `lgamma` and the like.
+- **Sorting and scans**: `sort`, `top_k`, `cumsum` and the other cumulative reductions.
+- **Indexing**: `gather` and `scatter`, which `x[indices]` and `x.at[...]` use.
+- **Control flow**: `cond`, `while`, `scan`, and so `lax.fori_loop`.
+- **Callbacks**: `jax.debug.print`, `jax.debug.callback`, `jax.pure_callback`, `io_callback`.
+- **Linear algebra, FFT and convolutions**.
+
+Not planned, or not possible on onnxruntime:
+
+- **Complex numbers**: neither onnxruntime nor onnxruntime-web has complex tensors.
+- **More than one device**, and sharding over several: jaxodide has one host CPU device.
+- **StableHLO and ahead-of-time compilation** (`jax.jit(f).lower(...)`, `jax.export`): they need XLA.
+- **Mutable arrays** in jitted functions (`jax.new_ref`).
