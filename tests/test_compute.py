@@ -78,6 +78,12 @@ def _encoded(*values: float) -> list:
     return [str(array.dtype), list(array.shape), array.tobytes().hex()]
 
 
+def test_ulps_of_opposite_large_float64_values_do_not_overflow():
+    largest = np.finfo(np.float64).max
+    distance = ulps(np.array([largest]), np.array([-largest]))[0]
+    assert distance == 2 * int(np.array(largest).view(np.int64)) + 1  # in int64 it came out as 2**53 + 1
+
+
 def test_comparison_tells_negative_from_positive_zero():
     assert ulps(np.array([-0.0, -1e-45], np.float32), np.array([0.0, 1e-45], np.float32)).tolist() == [1, 3]
     assert differences(_encoded(-0.0), _encoded(0.0)) != []
