@@ -13,10 +13,11 @@ import numpy
 import pytest
 
 HERE = pathlib.Path(__file__).parent / "cases"
-# The cases of tests/cases/device_cases.py and array_cases.py that give results with jaxlib and raise with jaxodide,
-# since they need computing (lowering to StableHLO).
+# The cases of tests/cases/device_cases.py and array_cases.py that give results with jaxlib and raise with jaxodide:
+# lowering to StableHLO, and a primitive jaxodide does not lower to ONNX yet (device_put to host memory).
 NEEDS_COMPUTING = ("lower",)
-ARRAY_NEEDS_COMPUTING = ("jit_call", "memory_kind")
+ARRAY_NEEDS_COMPUTING = ("memory_kind",)
+ARRAY_ERROR = "jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive device_put to ONNX yet"
 
 jax = pytest.importorskip("jax")
 pytestmark = pytest.mark.skipif(jax.__version__ != "0.12.2", reason="jaxodide follows jax 0.12.2 only")
@@ -108,11 +109,14 @@ def test_device_put_copies_even_an_aligned_input():
     assert not buffer.flags.writeable
 
 
-def test_arrays_that_need_computing_raise(array_answers):
+def test_jitted_call_computes(array_answers):
     expected, got = array_answers
-    assert expected["jit_call"] == "Array([0., 2., 4.], dtype=float32)"
-    for name in ARRAY_NEEDS_COMPUTING:
-        assert got[name].startswith("builtins.NotImplementedError: Lowering to StableHLO is not available"), name
+    assert got["jit_call"] == expected["jit_call"] == "Array([0., 2., 4.], dtype=float32)"
+
+
+def test_arrays_that_need_more_primitives_raise(array_answers):
+    _, got = array_answers
+    assert [got[name] for name in ARRAY_NEEDS_COMPUTING] == [ARRAY_ERROR]
 
 
 def test_more_than_one_cpu_device_raises():

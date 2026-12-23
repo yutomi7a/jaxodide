@@ -12,7 +12,9 @@ import shutil
 import subprocess
 
 import pytest
-from test_jaxodide import ARRAY_NEEDS_COMPUTING, NEEDS_COMPUTING, _run
+from test_jaxodide import ARRAY_ERROR, ARRAY_NEEDS_COMPUTING, NEEDS_COMPUTING, _run
+from test_compute import check_matches_jax
+from test_lowering import check_kernels
 from test_runtime import check_round_trips
 
 TESTS = pathlib.Path(__file__).parent
@@ -153,11 +155,20 @@ def test_arrays_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
     assert got.keys() == expected.keys()
     for name in expected.keys() - set(ARRAY_NEEDS_COMPUTING):
         assert platform_neutral(got[name]) == platform_neutral(expected[name]), name
-    for name in ARRAY_NEEDS_COMPUTING:
-        assert got[name].startswith("builtins.NotImplementedError: "), got[name]
+    assert [got[name] for name in ARRAY_NEEDS_COMPUTING] == [ARRAY_ERROR]
 
 
 def test_every_dtype_round_trips_on_onnxruntime_web(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
     got, _ = _run_web(wheels, "runtime_cases.py")
     check_round_trips(got)
     assert got == _run("runtime_cases.py", stand_in=True)  # the same bytes as onnxruntime gives
+
+
+def test_kernels_are_those_of_onnxruntime_web(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "kernel_cases.py")
+    check_kernels(got)
+
+
+def test_elementwise_primitives_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "elementwise_cases.py")
+    check_matches_jax(_run("elementwise_cases.py", stand_in=False), got)

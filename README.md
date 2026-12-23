@@ -11,8 +11,9 @@ onnxruntime-web.
 
 Early work: the first milestone, the skeleton, is done. Tracing works (`jax.make_jaxpr`, `jax.grad`, `jax.vmap`,
 ...), in CPython and in Pyodide 314, where `jaxodide.install()` takes about 4 seconds (the budget is 5), and
-`jax.devices()` gives one host CPU device as on a CPU. Computing is the next milestone and does not work yet. The
-design is
+`jax.devices()` gives one host CPU device as on a CPU. Computing is the second milestone, in progress: jitted
+functions and eager operations run as ONNX models on onnxruntime (onnxruntime-web in Pyodide), so far for the
+elementwise primitives (arithmetic, comparisons, conversions, select). The design is
 [ADR 0001](docs/decisions/0001-real-jax-with-own-lowering.md).
 
 ## How it works

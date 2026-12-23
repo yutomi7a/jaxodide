@@ -8,7 +8,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 ## Status
 - Started again from scratch on 2026-12-22, from jaxort and jaxlib-wasm only. Milestone 1 (the skeleton) was done on
   2026-12-22: tracing works on JAX 0.12.2 in CPython and Pyodide, with one host CPU device, JAX's internals are
-  reached through one module, and CI runs it all. Milestone 2 (computing) is in progress; nothing computes yet.
+  reached through one module, and CI runs it all. Milestone 2 (computing) is in progress: jitted
+  functions (and, through them, eager primitives) run as ONNX models, so far for the elementwise primitives.
 - The design is ADR 0001 (`docs/decisions/0001-real-jax-with-own-lowering.md`), accepted on 2026-12-22: the target
   (JAX's documentation examples), the JAX release, the opset, eager in NumPy, one host CPU device, constants as inputs,
   callbacks on the eager path, copying jaxort's writer and runtime, the runtime rules and the milestones. Follow it;
@@ -29,7 +30,10 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   `install()`), `_sharding.py` (jaxlib's sharding classes, onto which JAX moves its own methods, and XLA's
   `HloSharding` for the shardings of one device: replicated, manual, unknown, unreduced; tiles raise),
   `_onnx.py` / `_runtime.py` (jaxort's ONNX writer and runtime, copied at jaxort 0f303614: opset 26, onnxruntime and
-  onnxruntime-web 1.31.1; models take and give only the dtypes in `_runtime.FEED_DTYPES`, no bfloat16, no complex)
+  onnxruntime-web 1.31.1; models take and give only the dtypes in `_runtime.FEED_DTYPES`, no bfloat16, no complex),
+  `_lowering.py` (the table of rules from primitive to ONNX nodes, `KERNELS` / `AVOIDED_KERNELS` measured from
+  onnxruntime, `decomposition` for JAX's `mlir.lower_fun` functions), `_execute.py` (replaces
+  `pjit._pjit_call_impl_python`: one model per jaxpr, cached weakly)
 - `native/` jaxlib-wasm: jaxlib 0.12.2's host-side C++ and XLA's files at the commit JAX pins, mostly unchanged,
   `module.cc`, stand-in headers, `setup_toolchain.sh` / `build.sh` (Pyodide 314.0.8) and a smoke test in `native/test/`.
   Every change to a copied source must be listed in `native/README.md`.
@@ -83,9 +87,10 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Before a long run, time one short run and estimate the whole. Output under `/tmp` is lost on a restart.
 - Measure memory (RSS) in a fresh process: after other tests, memory the allocator keeps counts as growth.
   Compare speeds by alternating the variants, at least 5 runs each, and report the median and the range.
-- CPython: `uv run --extra test pytest -q tests/test_jaxodide.py tests/test_target.py tests/test_runtime.py`, which
-  runs each script in `tests/cases/` on real JAX and on jaxodide in subprocesses and compares the results, and tests
-  the harness and the ONNX runtime.
+- CPython: `uv run --extra test pytest -q tests/test_jaxodide.py tests/test_target.py tests/test_runtime.py
+  tests/test_lowering.py tests/test_compute.py`, which runs each script in `tests/cases/` on real JAX and on jaxodide in
+  subprocesses and compares the results (`tests/compare.py`: computed values by their bytes, with only the differences
+  ADR 0001 documents), and tests the harness and the ONNX runtime.
   Type check: `uv run --extra test --with ty==1.5.0 ty check`.
 - jaxlib-wasm: once `bash native/setup_toolchain.sh`, then `bash native/build.sh` after any change in `native/`, and
   the smoke test `(cd native/test && npm install && node smoke.mjs)`. `bash native/build_ml_dtypes.sh` builds the

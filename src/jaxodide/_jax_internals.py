@@ -34,6 +34,21 @@ INTERNALS: dict[str, Internal] = {
                             "NamedSharding's constructor checks its partition spec with it, as jaxlib's does"),
     "enable_x64": Internal("jax._src.config", "enable_x64", "option",
                            "batched_device_put narrows 64-bit values unless it is on, as jaxlib's does"),
+    "pjit_call_impl_python": Internal("jax._src.pjit", "_pjit_call_impl_python", "function",
+                                      "every jitted computation ends there, to be lowered to StableHLO and compiled; "
+                                      "jaxodide replaces it with its own lowering to ONNX"),
+    "finalize_lojax": Internal("jax._src.pjit", "_finalize_lojax", "function",
+                               "it resolves a jitted call's shardings (with JAX's errors) and prunes unused inputs, "
+                               "as before lowering"),
+    "convert_to_metaty": Internal("jax._src.pjit", "convert_to_metaty", "function",
+                                  "it gives the argument types that _finalize_lojax takes"),
+    "UnspecifiedValue": Internal("jax._src.sharding_impls", "UnspecifiedValue", "class",
+                                 "a jitted call's outputs are committed unless every sharding is unspecified"),
+    "check_special": Internal("jax._src.dispatch", "check_special", "function",
+                              "it checks results for NaN and inf under jax_debug_nans / jax_debug_infs"),
+    "Literal": Internal("jax._src.core", "Literal", "class", "the literals of a jaxpr become constants of the model"),
+    "integer_pow": Internal("jax._src.lax.lax", "_integer_pow", "function",
+                            "JAX lowers integer_pow to it (mlir.lower_fun) for exponents other than -1, 1, 2 and 3"),
 }
 
 
@@ -81,6 +96,13 @@ def check(jax_version: str) -> None:
 
 
 _found: dict[str, Any] = {}
+
+
+def replace(name: str, value: Any) -> None:
+    """Put `value` in place of the internal `name` of `INTERNALS`, in its module; `get(name)` still gives JAX's."""
+    get(name)  # raises if it is missing or changed, and keeps JAX's own
+    internal = INTERNALS[name]
+    setattr(importlib.import_module(internal.module), internal.attribute, value)
 
 
 def get(name: str) -> Any:

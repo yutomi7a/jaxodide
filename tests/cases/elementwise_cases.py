@@ -1,0 +1,108 @@
+"""Compute JAX's elementwise primitives on edge values in every dtype, jitted and eager, and print the results as JSON
+(last line of stdout).
+
+Run with real JAX, or after `jaxodide.install()`: tests/test_compute.py compares the bytes, which must be equal apart
+from the documented differences. Binary primitives take every pair of edge values (0, -0, inf, nan, the integer
+limits, so also x / 0 and INT_MIN / -1). Subnormals are left out here: XLA's CPU backend flushes them to zero.
+"""
+import json
+
+import jax
+import ml_dtypes
+import numpy as np
+from jax import lax
+
+FLOATS = [0.0, -0.0, 1.0, -1.0, 0.5, -1.5, 2.5, 7.0, -7.0, 1e-30, 3e38, -3e38, np.inf, -np.inf, np.nan]
+SMALL = ["int8", "int16", "uint8", "uint16", "float16", "bfloat16"]
+DTYPES_32 = ["float32", "int32", "uint32", *SMALL]
+DTYPES_64 = ["float64", "int64", "uint64"]
+
+
+def edge_values(dtype_name: str) -> np.ndarray:
+    dtype = np.dtype(ml_dtypes.bfloat16 if dtype_name == "bfloat16" else dtype_name)
+    if dtype == np.bool_:
+        return np.array([False, True])
+    if np.issubdtype(dtype, np.integer):
+        info = np.iinfo(dtype_name)  # by name, which ty can match to an overload
+        values = [0, 1, 2, 7, 100, info.max, info.max - 1]
+        if info.min < 0:
+            values += [-1, -7, info.min, info.min + 1]
+        return np.array(values, dtype)
+    with np.errstate(over="ignore"):
+        return np.array(FLOATS, dtype)
+
+
+def is_float(dtype_name: str) -> bool:
+    return dtype_name.startswith(("float", "bfloat"))
+
+
+def encode(value: object) -> object:
+    array = np.asarray(value)
+    return [str(array.dtype), list(array.shape), array.tobytes().hex()]
+
+
+def run(function, *args) -> dict:
+    results = {}
+    for mode, callable_ in (("jit", jax.jit(function)), ("eager", function)):
+        try:
+            results[mode] = encode(callable_(*args))
+        except Exception as error:  # noqa: BLE001  (the error is the result)
+            results[mode] = f"{type(error).__name__}: {str(error).splitlines()[0][:200]}"
+    return results
+
+
+UNARY = {"neg": lax.neg, "abs": lax.abs, "sign": lax.sign}
+FLOAT_UNARY = {"floor": lax.floor, "ceil": lax.ceil, "is_finite": lax.is_finite, "exp": lax.exp, "log": lax.log,
+               "sin": lax.sin, "cos": lax.cos, "tanh": lax.tanh, "sqrt": lax.sqrt}
+BINARY = {"add": lax.add, "sub": lax.sub, "mul": lax.mul, "div": lax.div, "rem": lax.rem, "max": lax.max,
+          "min": lax.min, "eq": lax.eq, "ne": lax.ne, "lt": lax.lt, "le": lax.le, "gt": lax.gt, "ge": lax.ge}
+LOGICAL = {"and": lax.bitwise_and, "or": lax.bitwise_or, "xor": lax.bitwise_xor}
+POWERS = [2, 3, -1, 5, -3, 0]
+
+
+def cases(dtype_names: list[str]) -> dict:
+    results = {}
+    for name in dtype_names:
+        host = edge_values(name)  # the arrays are made in NumPy: indexing would need more primitives
+        values, left, right = (jax.device_put(array) for array in (host, host[:, None], host[None, :]))
+        for primitive, function in UNARY.items():
+            if primitive != "abs" or not name.startswith("uint"):  # JAX rejects abs of unsigned integers
+                results[f"{primitive} {name}"] = run(function, values)
+        if is_float(name):
+            for primitive, function in FLOAT_UNARY.items():
+                results[f"{primitive} {name}"] = run(function, values)
+            results[f"pow {name}"] = run(lax.pow, left, right)
+            results[f"round {name}"] = run(lax.round, values)
+            results[f"round_even {name}"] = run(lambda x: lax.round(x, lax.RoundingMethod.TO_NEAREST_EVEN), values)
+        else:
+            for primitive, function in LOGICAL.items():
+                results[f"{primitive} {name}"] = run(function, left, right)
+            results[f"not {name}"] = run(lax.bitwise_not, values)
+        for exponent in POWERS if is_float(name) else [exponent for exponent in POWERS if exponent >= 0]:
+            results[f"integer_pow {exponent} {name}"] = run(lambda x, y=exponent: lax.integer_pow(x, y), values)
+        for primitive, function in BINARY.items():
+            results[f"{primitive} {name}"] = run(function, left, right)
+        which = jax.device_put(np.arange(len(values)) % 2 == 0)
+        reversed_values, zeros = jax.device_put(host[::-1]), jax.device_put(np.zeros_like(host))
+        results[f"select_n bool {name}"] = run(lax.select_n, which, values, reversed_values)
+        index = jax.device_put((np.arange(len(values)) % 3).astype(np.int32))
+        results[f"select_n int32 {name}"] = run(lax.select_n, index, values, reversed_values, zeros)
+        for target in [*dtype_names, "bool"]:
+            target_dtype = ml_dtypes.bfloat16 if target == "bfloat16" else np.dtype(target)
+            results[f"convert {name} {target}"] = run(lambda x, t=target_dtype: lax.convert_element_type(x, t),
+                                                      values)
+    host = np.array([False, True])
+    booleans, left, right = (jax.device_put(array) for array in (host, host[:, None], host[None, :]))
+    for primitive, function in {**LOGICAL, "eq": lax.eq, "ne": lax.ne}.items():
+        results[f"{primitive} bool"] = run(function, left, right)
+    results["not bool"] = run(lax.bitwise_not, booleans)
+    for target in dtype_names:
+        target_dtype = ml_dtypes.bfloat16 if target == "bfloat16" else np.dtype(target)
+        results[f"convert bool {target}"] = run(lambda x, t=target_dtype: lax.convert_element_type(x, t), booleans)
+    return results
+
+
+results = cases(DTYPES_32)
+jax.config.update("jax_enable_x64", True)
+results.update({f"x64 {name}": value for name, value in cases(DTYPES_64).items()})
+print(json.dumps(results))
