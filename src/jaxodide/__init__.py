@@ -10,9 +10,9 @@ for jaxlib in front of the import system, so that `import jax` loads the real JA
 - Python stand-ins for the parts of jaxlib that JAX needs while tracing (see `_jaxlib.py`), and an XLA client with
   one host CPU device (`_client.py`).
 
-Tracing works as in JAX (`jax.make_jaxpr`, `jax.grad`, `jax.vmap`, ...), because it is JAX's own code. Computations
-run as ONNX models (`_execute.py`, `_lowering.py`) on onnxruntime, or onnxruntime-web in Pyodide, for the primitives
-that `_lowering.RULES` lowers so far. Only one JAX release is supported (see `JAXLIB_VERSION`), since JAX requires the exact jaxlib
+Tracing works as in JAX (`jax.make_jaxpr`, `jax.grad`, `jax.vmap`, ...), because it is JAX's own code. Jitted
+computations run as ONNX models (`_execute.py`, `_lowering.py`) on onnxruntime, or onnxruntime-web in Pyodide, and
+eager primitives are computed with NumPy (`_eager.py`), for the primitives that `_lowering.RULES` lowers so far. Only one JAX release is supported (see `JAXLIB_VERSION`), since JAX requires the exact jaxlib
 it was released with.
 """
 from __future__ import annotations
@@ -51,7 +51,8 @@ def install(native: Any = None) -> ModuleType:
     if jax.__version__ != JAXLIB_VERSION:
         raise ImportError(f"jaxodide supports jax {JAXLIB_VERSION} only, but jax {jax.__version__} is installed")
     _jax_internals.check(jax.__version__)
-    from . import _execute  # noqa: PLC0415  (it reaches JAX's internals, which exist only now)
+    from . import _eager, _execute  # noqa: PLC0415  (they reach JAX's internals, which exist only now)
 
     _execute.install()
+    _eager.install()
     return jax

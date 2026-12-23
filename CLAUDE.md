@@ -9,7 +9,7 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Started again from scratch on 2026-12-22, from jaxort and jaxlib-wasm only. Milestone 1 (the skeleton) was done on
   2026-12-22: tracing works on JAX 0.12.2 in CPython and Pyodide, with one host CPU device, JAX's internals are
   reached through one module, and CI runs it all. Milestone 2 (computing) is in progress: jitted
-  functions (and, through them, eager primitives) run as ONNX models, so far for the elementwise primitives.
+  functions run as ONNX models and eager primitives are computed with NumPy, so far for the elementwise primitives.
 - The design is ADR 0001 (`docs/decisions/0001-real-jax-with-own-lowering.md`), accepted on 2026-12-22: the target
   (JAX's documentation examples), the JAX release, the opset, eager in NumPy, one host CPU device, constants as inputs,
   callbacks on the eager path, copying jaxort's writer and runtime, the runtime rules and the milestones. Follow it;
@@ -33,7 +33,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   onnxruntime-web 1.31.1; models take and give only the dtypes in `_runtime.FEED_DTYPES`, no bfloat16, no complex),
   `_lowering.py` (the table of rules from primitive to ONNX nodes, `KERNELS` / `AVOIDED_KERNELS` measured from
   onnxruntime, `decomposition` for JAX's `mlir.lower_fun` functions), `_execute.py` (replaces
-  `pjit._pjit_call_impl_python`: one model per jaxpr, cached weakly)
+  `pjit._pjit_call_impl_python`: one model per jaxpr, cached weakly), `_eager.py` (replaces
+  `dispatch.xla_primitive_callable`: eager primitives with a NumPy rule in `RULES`, the rest through JAX's dispatch)
 - `native/` jaxlib-wasm: jaxlib 0.12.2's host-side C++ and XLA's files at the commit JAX pins, mostly unchanged,
   `module.cc`, stand-in headers, `setup_toolchain.sh` / `build.sh` (Pyodide 314.0.8) and a smoke test in `native/test/`.
   Every change to a copied source must be listed in `native/README.md`.

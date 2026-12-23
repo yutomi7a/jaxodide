@@ -47,6 +47,11 @@ INTERNALS: dict[str, Internal] = {
     "check_special": Internal("jax._src.dispatch", "check_special", "function",
                               "it checks results for NaN and inf under jax_debug_nans / jax_debug_infs"),
     "Literal": Internal("jax._src.core", "Literal", "class", "the literals of a jaxpr become constants of the model"),
+    "xla_primitive_callable": Internal("jax._src.dispatch", "xla_primitive_callable", "function",
+                                       "eager primitives are evaluated by the jitted function it gives; jaxodide "
+                                       "puts its NumPy path in front of it"),
+    "needs_check_special": Internal("jax._src.dispatch", "needs_check_special", "function",
+                                    "under jax_debug_nans / jax_debug_infs, eager primitives go to JAX's dispatch"),
     "integer_pow": Internal("jax._src.lax.lax", "_integer_pow", "function",
                             "JAX lowers integer_pow to it (mlir.lower_fun) for exponents other than -1, 1, 2 and 3"),
 }

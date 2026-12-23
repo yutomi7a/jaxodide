@@ -1,0 +1,272 @@
+"""Eager primitives evaluated with NumPy (ADR 0001, decision 5).
+
+JAX evaluates an eager primitive by jitting it: `dispatch.apply_primitive` asks `dispatch.xla_primitive_callable` for
+a jitted function of the one primitive, which jaxodide would lower to an ONNX model (`_execute.py`). `install()` puts
+`primitive_callable` in its place: where `RULES` has a NumPy rule for the primitive and the arguments are plain
+arrays on the one device, the primitive is computed with NumPy, its result's aval given by the primitive's own
+abstract evaluation; anything else goes to JAX's own function, and so to ONNX.
+
+Each rule follows XLA's semantics, as the lowering rules do (`_lowering.py`), so that eager and jitted results have
+the same bits for data movement, integer and bit operations, comparisons, select, and the operations IEEE 754 rounds
+correctly. NumPy's transcendental functions (exp, log, sin, tanh, pow ...) differ from XLA's and onnxruntime's by a
+few ulp. Like onnxruntime, NumPy keeps subnormals where XLA's CPU backend flushes them to zero.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import ml_dtypes
+import numpy as np
+
+from . import _jax_internals, _lowering
+from ._array import ArrayImpl
+from ._sharding import SingleDeviceSharding
+
+STATS = {"numpy": 0, "fallbacks": 0}
+
+type Rule = Callable[..., Any]
+RULES: dict[str, Rule] = {}
+
+
+def rule(*names: str) -> Callable[[Rule], Rule]:
+    def register(function: Rule) -> Rule:
+        for name in names:
+            RULES[name] = function
+        return function
+    return register
+
+
+_BITS = {1: np.uint8, 2: np.uint16, 4: np.uint32, 8: np.uint64}
+
+
+def _is_float(dtype: np.dtype) -> bool:
+    return dtype in _lowering.FLOAT_DTYPES
+
+
+def _is_signed(dtype: np.dtype) -> bool:
+    return np.issubdtype(dtype, np.signedinteger)
+
+
+# ---------------------------------------------------------------- elementwise
+
+
+for _name, _function in (("add", np.add), ("sub", np.subtract), ("mul", np.multiply), ("exp", np.exp),
+                         ("log", np.log), ("sin", np.sin), ("cos", np.cos), ("tanh", np.tanh), ("sqrt", np.sqrt),
+                         ("floor", np.floor), ("ceil", np.ceil), ("abs", np.abs), ("neg", np.negative),
+                         ("eq", np.equal), ("ne", np.not_equal), ("lt", np.less), ("le", np.less_equal),
+                         ("gt", np.greater), ("ge", np.greater_equal), ("and", np.bitwise_and),
+                         ("or", np.bitwise_or), ("xor", np.bitwise_xor), ("not", np.invert),
+                         ("is_finite", np.isfinite)):
+    RULES[_name] = lambda *operands, _function=_function, **params: _function(*operands)
+
+
+@rule("sign")
+def _sign(operand: np.ndarray) -> np.ndarray:
+    if not _is_float(operand.dtype):
+        return np.sign(operand)
+    # XLA's sign keeps -0.0 and NaN, which NumPy's turns into 0.0 and keeps.
+    return np.where((operand == 0) | np.isnan(operand), operand, np.sign(operand))
+
+
+@rule("div")
+def _div(dividend: np.ndarray, divisor: np.ndarray) -> np.ndarray:
+    """XLA's divide: integers truncate, x / 0 is -1 (all bits set) and INT_MIN / -1 is INT_MIN."""
+    dtype = dividend.dtype
+    if _is_float(dtype):
+        return np.divide(dividend, divisor)
+    zero = divisor == 0
+    unsafe = zero
+    if _is_signed(dtype):
+        unsafe = zero | ((dividend == np.iinfo(dtype).min) & (divisor == -1))
+    safe_divisor = np.where(unsafe, np.ones_like(divisor), divisor)
+    quotient = np.floor_divide(dividend, safe_divisor)
+    if _is_signed(dtype):  # floor to truncation: one more where the signs differ and there is a remainder
+        inexact = (np.fmod(dividend, safe_divisor) != 0) & ((dividend < 0) != (safe_divisor < 0))
+        quotient = quotient + inexact.astype(dtype)
+    return np.where(zero, np.array(-1 if _is_signed(dtype) else np.iinfo(dtype).max, dtype), quotient)
+
+
+@rule("rem")
+def _rem(dividend: np.ndarray, divisor: np.ndarray) -> np.ndarray:
+    """XLA's remainder, with the sign of the dividend: x % 0 is x and INT_MIN % -1 is 0."""
+    dtype = dividend.dtype
+    if _is_float(dtype):
+        return np.fmod(dividend, divisor)
+    unsafe = divisor == 0
+    if _is_signed(dtype):
+        unsafe = unsafe | (divisor == -1)  # x % -1 is 0, which x % 1 gives too
+    remainder = np.fmod(dividend, np.where(unsafe, np.ones_like(divisor), divisor))
+    return np.where(divisor == 0, dividend, remainder)
+
+
+def _max_min(left: np.ndarray, right: np.ndarray, *, maximum: bool) -> np.ndarray:
+    """NaN propagates, and -0.0 is below +0.0: for equal operands, the AND of their bits is the maximum, the OR the
+    minimum (NumPy gives either zero)."""
+    result = np.maximum(left, right) if maximum else np.minimum(left, right)
+    if not _is_float(left.dtype):
+        return result
+    bits = _BITS[left.dtype.itemsize]
+    left_bits, right_bits = np.broadcast_arrays(left.view(bits), right.view(bits))
+    combined = (left_bits & right_bits) if maximum else (left_bits | right_bits)
+    return np.where(left == right, combined.view(left.dtype), result)
+
+
+RULES["max"] = lambda left, right: _max_min(left, right, maximum=True)
+RULES["min"] = lambda left, right: _max_min(left, right, maximum=False)
+
+
+@rule("pow")
+def _pow(base: np.ndarray, exponent: np.ndarray) -> np.ndarray:
+    return np.power(base, exponent.astype(base.dtype))
+
+
+@rule("integer_pow")
+def _integer_pow(operand: np.ndarray, *, y: int) -> np.ndarray:
+    """JAX's `_integer_pow`, which XLA computes: the same multiplications in the same order."""
+    if y == 0:
+        return np.ones_like(operand)
+    exponent = abs(y)
+    accumulated = None
+    power = operand
+    while exponent > 0:
+        if exponent & 1:
+            accumulated = power if accumulated is None else np.multiply(accumulated, power)
+        exponent >>= 1
+        if exponent > 0:
+            power = np.multiply(power, power)
+    assert accumulated is not None
+    return np.divide(np.ones_like(accumulated), accumulated) if y < 0 else accumulated
+
+
+@rule("round")
+def _round(operand: np.ndarray, *, rounding_method: Any) -> np.ndarray:
+    if rounding_method == 1:  # TO_NEAREST_EVEN
+        return np.rint(operand)
+    # AWAY_FROM_ZERO: the fraction |x| - floor(|x|) is exact, where floor(|x| + 0.5) would round 0.49999997 up.
+    magnitude = np.abs(operand)
+    whole = np.floor(magnitude)
+    rounded = whole + (magnitude - whole >= 0.5).astype(operand.dtype)
+    return np.where(operand == 0, operand, np.where(operand < 0, -rounded, rounded))
+
+
+@rule("select_n")
+def _select_n(which: np.ndarray, *cases: np.ndarray) -> np.ndarray:
+    if which.dtype == np.bool_:
+        return np.where(which, cases[1], cases[0]) if len(cases) == 2 else cases[0]
+    result = cases[-1]
+    for index in range(len(cases) - 2, -1, -1):
+        result = np.where(which == index, cases[index], result)
+    return result
+
+
+@rule("convert_element_type")
+def _convert_element_type(operand: np.ndarray, *, new_dtype: Any, **params: Any) -> np.ndarray:
+    source, target = operand.dtype, np.dtype(new_dtype)
+    if target == np.bool_:
+        return operand != 0
+    if _is_float(source) and not _is_float(target):
+        # Towards zero, saturating at the target's limits, NaN to 0 (NumPy's cast of such values is undefined).
+        info = np.iinfo(target.name)  # by name, which ty can match to an overload
+        wide = operand.astype(np.float64) if source.itemsize < 8 else operand
+        too_high, too_low = wide >= np.array(info.max, wide.dtype), wide <= np.array(info.min, wide.dtype)
+        safe = np.where(too_high | too_low | np.isnan(wide), np.zeros_like(wide), wide)
+        result = np.trunc(safe).astype(target)
+        return np.where(too_high, np.array(info.max, target), np.where(too_low, np.array(info.min, target), result))
+    return operand.astype(target)
+
+
+@rule("copy", "copy_p")
+def _copy(operand: np.ndarray) -> np.ndarray:
+    return operand
+
+
+@rule("broadcast_in_dim")
+def _broadcast_in_dim(operand: np.ndarray, *, shape: tuple[int, ...], broadcast_dimensions: tuple[int, ...],
+                      **params: Any) -> np.ndarray:
+    placed = [1] * len(shape)
+    for index, dimension in enumerate(broadcast_dimensions):
+        placed[dimension] = operand.shape[index]
+    return np.broadcast_to(operand.reshape(placed), shape)
+
+
+# ---------------------------------------------------------------- dispatch
+
+
+# The types of arguments the NumPy path takes; others (PRNG keys, tracers ...) go to JAX's own dispatch.
+_SCALARS = (bool, int, float, np.ndarray, np.generic)
+
+
+def _evaluate(primitive: Any, rule_function: Rule, params: dict[str, Any], args: tuple[Any, ...]) -> Any:
+    """The primitive on `args` with NumPy, as JAX's arrays; None where the NumPy path does not apply."""
+    import jax  # noqa: PLC0415  (installed by then)
+
+    avals = []
+    values = []
+    committed = False
+    for arg in args:
+        if isinstance(arg, ArrayImpl):
+            if not isinstance(arg._sharding, SingleDeviceSharding):
+                return None
+            avals.append(arg.aval)
+            values.append(arg._live_buffer("Array has been deleted."))
+            committed = committed or arg._committed
+        elif isinstance(arg, _SCALARS):
+            aval = jax.typeof(arg)
+            avals.append(aval)
+            values.append(np.asarray(arg, dtype=aval.dtype))
+        else:
+            return None
+    if any(np.dtype(aval.dtype) not in _DTYPES for aval in avals):
+        return None
+    out_avals, _ = primitive.abstract_eval(*avals, **params)
+    with np.errstate(all="ignore"):  # integers wrap and floats overflow as in XLA
+        results = rule_function(*values, **params)
+    if not primitive.multiple_results:
+        out_avals, results = [out_avals], [results]
+    device = jax.devices()[0]
+    arrays = []
+    for out_aval, result in zip(out_avals, results, strict=True):
+        buffer = np.array(result, dtype=out_aval.dtype, copy=True)  # also contiguous, where broadcast_to was not
+        buffer.flags.writeable = False
+        arrays.append(ArrayImpl._over(out_aval, SingleDeviceSharding(device), buffer, committed))
+    STATS["numpy"] += 1
+    return arrays if primitive.multiple_results else arrays[0]
+
+
+# The dtypes the NumPy rules compute in (complex and the 8-bit and 4-bit floats go to JAX's dispatch).
+_DTYPES = frozenset(np.dtype(name) for name in (
+    "float32", "float64", "float16", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64",
+    "bool")) | {np.dtype(ml_dtypes.bfloat16)}
+
+
+def primitive_callable(prim: Any, **params: Any) -> Callable[..., Any]:
+    """In place of `dispatch.xla_primitive_callable`: a function evaluating `prim` with NumPy where `RULES` has a rule
+    for it, falling back to JAX's jitted function (and so ONNX) for anything the NumPy path does not take."""
+    jax_callable = _jax_internals.get("xla_primitive_callable")
+    rule_function = RULES.get(prim.name)
+    if rule_function is None or _jax_internals.get("needs_check_special")():
+        STATS["fallbacks"] += 1
+        return jax_callable(prim, **params)
+
+    def evaluate(*args: Any) -> Any:
+        import jax  # noqa: PLC0415  (installed by then)
+
+        if not jax.sharding.get_abstract_mesh().empty:
+            result = None
+        else:
+            result = _evaluate(prim, rule_function, params, args)
+        if result is None:
+            STATS["fallbacks"] += 1
+            return jax_callable(prim, **params)(*args)
+        return result
+
+    return evaluate
+
+
+def install() -> None:
+    jax_callable = _jax_internals.get("xla_primitive_callable")
+    # JAX's tests count compilations through the cache of JAX's function (test_util.count_primitive_compiles).
+    primitive_callable.cache_clear = jax_callable.cache_clear  # ty: ignore[missing-attribute]
+    primitive_callable.cache_info = jax_callable.cache_info  # ty: ignore[missing-attribute]
+    _jax_internals.replace("xla_primitive_callable", primitive_callable)

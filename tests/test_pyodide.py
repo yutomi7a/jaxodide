@@ -172,3 +172,8 @@ def test_kernels_are_those_of_onnxruntime_web(wheels: tuple[pathlib.Path, pathli
 def test_elementwise_primitives_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
     got, _ = _run_web(wheels, "elementwise_cases.py")
     check_matches_jax(_run("elementwise_cases.py", stand_in=False), got)
+
+
+def test_eager_cases_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "eager_cases.py")
+    assert got == _run("eager_cases.py", stand_in=False)

@@ -8,8 +8,8 @@ from compare import differences
 from test_jaxodide import _run
 
 # The most ulp each transcendental primitive is off on the edge values of tests/cases/elementwise_cases.py (measured
-# on 2026-12-23: 1 ulp in float32 and up to 4 in float64, cos), with onnxruntime 1.31.1's implementations against
-# XLA's. Every other primitive must be exact.
+# on 2026-12-23: 1 ulp in float32 and up to 4 in float64, cos), jitted with onnxruntime 1.31.1's implementations and
+# eager with NumPy's, against XLA's. Every other primitive must be exact.
 TRANSCENDENTAL_ULPS = {"exp": 1, "log": 1, "sin": 2, "cos": 4, "tanh": 2, "pow": 1}
 
 
@@ -44,3 +44,16 @@ def test_elementwise_cases_compute(elementwise):
     # The cases are results on real JAX, since an error on both sides would compare equal.
     expected, _ = elementwise
     assert [case for case, results in expected.items() if isinstance(results["jit"], str)] == []
+
+
+def test_eager_cases_match_jax():
+    # Python scalars (weakly typed), NumPy inputs, commitment, empty arrays, JAX's errors and jax_debug_nans.
+    assert _run("eager_cases.py", stand_in=True) == _run("eager_cases.py", stand_in=False)
+
+
+def test_eager_primitives_are_computed_with_numpy():
+    # Eager primitives with a NumPy rule run no model; jitted functions and, under jax_debug_nans, eager primitives
+    # (which then go to JAX's dispatch) run ONNX models.
+    assert _run("eager_path_cases.py", stand_in=True) == {
+        "eager": {"numpy": 2, "onnx runs": 0}, "jit": {"numpy": 0, "onnx runs": 1},
+        "debug_nans": {"numpy": 0, "onnx runs": 1}}
