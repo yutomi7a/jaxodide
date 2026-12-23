@@ -77,7 +77,12 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Bump the version only for a release, and only when the user asks for one. A push does not need a new version number.
 - A fix to `_onnx.py` or `_runtime.py` (copied from jaxort) that applies to jaxort too is committed in both
   projects, and each commit message names the other's commit (ADR 0001, "Sharing with jaxort").
-- Do not push. Stop after committing and report the diff summary and test results.
+- Stop after every commit. Once a commit is made, report its diff summary and test results and end the turn;
+  wait for the user's reply before starting the next change, even when the request named several issues, a plan
+  lists the next steps, or the next fix looks obvious. A fix committed in both jaxort and jaxodide (see above) is
+  one step: commit it in both, then stop. On 2026-12-23, in both projects, several commits followed one another
+  without a reply.
+- Do not push.
 - Never force-push or rewrite published history.
 
 ## Testing changes
