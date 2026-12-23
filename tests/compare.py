@@ -17,10 +17,10 @@ def decode(result: list) -> np.ndarray:
 def ulps(expected: np.ndarray, got: np.ndarray) -> np.ndarray:
     """How many representable values apart, for finite floats of the same sign (else a large number)."""
     bits = np.dtype(f"int{8 * expected.dtype.itemsize}")
-    # Map the bits onto a line on which neighbouring floats are neighbouring integers.
+    # Map the bits onto a line on which neighbouring floats are neighbouring integers, -0.0 one below +0.0.
     def line(values: np.ndarray) -> np.ndarray:
         integers = values.view(bits).astype(np.int64)
-        return np.where(integers < 0, np.iinfo(bits).min - integers, integers)
+        return np.where(integers < 0, np.iinfo(bits).min - integers - 1, integers)
     return np.abs(line(expected) - line(got))
 
 

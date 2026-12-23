@@ -3,8 +3,9 @@
 The results must have JAX's bytes, apart from what ADR 0001 documents and tests/compare.py allows: subnormal results
 that XLA's CPU backend flushes to zero, the sign and payload of NaNs, and for transcendental functions a few ulp.
 """
+import numpy as np
 import pytest
-from compare import differences
+from compare import differences, ulps
 from test_jaxodide import _run
 
 # The most ulp each transcendental primitive is off on the edge values of tests/cases/elementwise_cases.py (measured
@@ -70,3 +71,17 @@ def test_data_movement_matches_jax_bit_for_bit(movement):
     assert len(expected) == 358
     assert [case for case, results in expected.items() if isinstance(results["jit"], str)] == []
     assert {case: results for case, results in got.items() if results != expected[case]} == {}
+
+
+def _encoded(*values: float) -> list:
+    array = np.array(values, np.float32)
+    return [str(array.dtype), list(array.shape), array.tobytes().hex()]
+
+
+def test_comparison_tells_negative_from_positive_zero():
+    assert ulps(np.array([-0.0, -1e-45], np.float32), np.array([0.0, 1e-45], np.float32)).tolist() == [1, 3]
+    assert differences(_encoded(-0.0), _encoded(0.0)) != []
+    assert differences(_encoded(-0.0), _encoded(0.0), max_ulps=1) == []
+    assert differences(_encoded(np.nan), _encoded(-np.nan)) == []  # NaN signs are not compared
+    assert differences(_encoded(0.0), _encoded(1e-45)) == []  # a subnormal XLA flushes to zero
+    assert differences(_encoded(-0.0), _encoded(1e-45)) != []  # but not one of the other sign
