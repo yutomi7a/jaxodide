@@ -25,11 +25,11 @@ jobs:
       # The repository uses SHA-256 object IDs; actions/checkout supports them from v6 on.
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       # Only the docs group: building the site does not need JAX or jaxodide.
       - run: uv run --locked --only-group docs zensical build --clean
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
