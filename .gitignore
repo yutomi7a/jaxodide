@@ -5,3 +5,5 @@ tests/web/node_modules/
 tests/target/docs/
 tests/target/download/
 tests/target/results/
+# The site built by zensical (mkdocs.yml)
+site/

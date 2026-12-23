@@ -37,3 +37,8 @@ extra-paths = ["tests/target"]
 
 [tool.ty.src]
 exclude = ["native/"]
+
+[dependency-groups]
+docs = [
+    "zensical>=0.1.6",
+]

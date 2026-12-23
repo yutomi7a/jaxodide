@@ -73,7 +73,7 @@ Each model run waits for onnxruntime-web with Pyodide's `run_sync`, which needs 
 ```sh
 uv sync --extra test
 uv run --extra test pytest -q tests/test_jaxodide.py tests/test_target.py tests/test_runtime.py \
-    tests/test_lowering.py tests/test_compute.py
+    tests/test_lowering.py tests/test_compute.py tests/test_docs.py
 uv run --extra test --with ty==1.5.0 ty check
 ```
 

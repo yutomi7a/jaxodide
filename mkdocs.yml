@@ -1,0 +1,45 @@
+site_name: jaxodide
+site_description: Run the real JAX in Pyodide, with jaxprs lowered to ONNX
+site_url: https://yutomi7a.github.io/jaxodide/
+repo_url: https://github.com/yutomi7a/jaxodide
+repo_name: yutomi7a/jaxodide
+copyright: >-
+  jaxodide is unofficial: it is not affiliated with or endorsed by Google, the JAX authors or the Pyodide project.
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.expand
+    - content.code.copy
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  # GitHub's anchor style, so that links work on GitHub and on the site (tests/test_docs.py checks them).
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+
+nav:
+  - Home: index.md
+  - Developer guide:
+      - "Decision 0001: real JAX, own lowering": decisions/0001-real-jax-with-own-lowering.md
