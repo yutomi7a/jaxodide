@@ -218,16 +218,15 @@ class Traceback:
         return self._frames
 
     @staticmethod
-    def code_addr2location(code: types.CodeType, last_instruction: int) -> tuple[str, int, int, int, int]:
-        """(file name, line, column, end line, end column) of the instruction at byte offset `last_instruction`."""
-        position = None
-        for index, instruction_position in enumerate(code.co_positions()):
-            if index * 2 >= last_instruction:  # one 2-byte code unit per entry
-                position = instruction_position
-                break
-        line, end_line, column, end_column = position or (code.co_firstlineno, code.co_firstlineno, 0, 0)
-        line = line or code.co_firstlineno
-        return (code.co_filename, line, column or 0, end_line or line, end_column or 0)
+    def code_addr2location(code: types.CodeType, last_instruction: int) -> tuple[int, int, int, int]:
+        """(line, column, end line, end column) of the instruction at byte offset `last_instruction`, as jaxlib gives
+        them: -1 where Python records none, the first line before the code and the last instruction after it."""
+        if last_instruction < 0:
+            return (code.co_firstlineno, 0, code.co_firstlineno, 0)
+        positions = list(code.co_positions())  # one entry per 2-byte code unit
+        line, end_line, column, end_column = (-1 if value is None else value
+                                              for value in positions[min(last_instruction // 2, len(positions) - 1)])
+        return (line, column, end_line, end_column)
 
     def as_python_traceback(self) -> None:
         return None

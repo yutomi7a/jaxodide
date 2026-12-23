@@ -253,3 +253,12 @@ except ImportError as error:
     raise SystemExit""")
     process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert "- jax._src.core.no_such_name: missing (used because a test)" in process.stdout
+
+
+@pytest.mark.parametrize("flags", [[], ["-X", "no_debug_ranges"]])
+def test_code_locations_are_jaxlib_s(flags):
+    # JAX unpacks them as (line, column, end line, end column), with jax_explain_cache_misses for instance.
+    process = subprocess.run([sys.executable, *flags, str(HERE / "traceback_cases.py")], capture_output=True,
+                             text=True, timeout=600, check=False)
+    assert process.returncode == 0, process.stderr[-3000:]
+    assert json.loads(process.stdout.strip().splitlines()[-1]) == []
