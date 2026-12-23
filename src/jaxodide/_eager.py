@@ -190,6 +190,88 @@ def _broadcast_in_dim(operand: np.ndarray, *, shape: tuple[int, ...], broadcast_
     return np.broadcast_to(operand.reshape(placed), shape)
 
 
+def _clamped_starts(operand: np.ndarray, indices: tuple[np.ndarray, ...], sizes: tuple[int, ...]) -> list[int]:
+    """XLA clamps each start index into [0, dimension - size], so that the slice fits."""
+    return [min(max(int(index), 0), dimension - size)
+            for index, dimension, size in zip(indices, operand.shape, sizes, strict=True)]
+
+
+@rule("iota")
+def _iota(*, dtype: Any, shape: tuple[int, ...], dimension: int, **params: Any) -> np.ndarray:
+    placed = [1] * len(shape)
+    placed[dimension] = shape[dimension]
+    values = np.arange(shape[dimension], dtype=np.int64).astype(dtype)
+    return np.broadcast_to(values.reshape(placed), shape)
+
+
+@rule("reshape")
+def _reshape(operand: np.ndarray, *, new_sizes: tuple[int, ...], dimensions: Any, **params: Any) -> np.ndarray:
+    if dimensions is not None:
+        raise NotImplementedError("reshape with dimensions")
+    return operand.reshape(new_sizes)
+
+
+@rule("squeeze")
+def _squeeze(operand: np.ndarray, *, dimensions: tuple[int, ...]) -> np.ndarray:
+    return np.squeeze(operand, axis=dimensions)
+
+
+@rule("transpose")
+def _transpose(operand: np.ndarray, *, permutation: tuple[int, ...]) -> np.ndarray:
+    return np.transpose(operand, permutation)
+
+
+@rule("concatenate")
+def _concatenate(*operands: np.ndarray, dimension: int) -> np.ndarray:
+    return np.concatenate(operands, axis=dimension)
+
+
+@rule("slice")
+def _slice(operand: np.ndarray, *, start_indices: tuple[int, ...], limit_indices: tuple[int, ...],
+           strides: tuple[int, ...] | None) -> np.ndarray:
+    steps = strides or (1,) * operand.ndim
+    return operand[tuple(slice(start, limit, step)
+                         for start, limit, step in zip(start_indices, limit_indices, steps, strict=True))]
+
+
+@rule("rev")
+def _rev(operand: np.ndarray, *, dimensions: tuple[int, ...]) -> np.ndarray:
+    return np.flip(operand, dimensions) if dimensions else operand
+
+
+@rule("split")
+def _split(operand: np.ndarray, *, sizes: tuple[int, ...], axis: int) -> list[np.ndarray]:
+    return np.split(operand, np.cumsum(sizes)[:-1], axis=axis)
+
+
+@rule("pad")
+def _pad(operand: np.ndarray, padding_value: np.ndarray, *,
+         padding_config: tuple[tuple[int, int, int], ...]) -> np.ndarray:
+    """`interior` padding values between neighbours, then `low` and `high` at the ends (negative ones remove)."""
+    shape = [size + max(size - 1, 0) * interior + max(low, 0) + max(high, 0)
+             for size, (low, high, interior) in zip(operand.shape, padding_config, strict=True)]
+    result = np.full(shape, padding_value, operand.dtype)
+    result[tuple(slice(max(low, 0), max(low, 0) + max(size - 1, 0) * (interior + 1) + 1 if size else max(low, 0),
+                       interior + 1)
+                 for size, (low, _, interior) in zip(operand.shape, padding_config, strict=True))] = operand
+    return result[tuple(slice(max(-low, 0), size - max(-high, 0))
+                        for size, (low, high, _) in zip(shape, padding_config, strict=True))]
+
+
+@rule("dynamic_slice")
+def _dynamic_slice(operand: np.ndarray, *indices: np.ndarray, slice_sizes: tuple[int, ...]) -> np.ndarray:
+    starts = _clamped_starts(operand, indices, slice_sizes)
+    return operand[tuple(slice(start, start + size) for start, size in zip(starts, slice_sizes, strict=True))]
+
+
+@rule("dynamic_update_slice")
+def _dynamic_update_slice(operand: np.ndarray, update: np.ndarray, *indices: np.ndarray) -> np.ndarray:
+    starts = _clamped_starts(operand, indices, update.shape)
+    result = operand.copy()
+    result[tuple(slice(start, start + size) for start, size in zip(starts, update.shape, strict=True))] = update
+    return result
+
+
 # ---------------------------------------------------------------- dispatch
 
 

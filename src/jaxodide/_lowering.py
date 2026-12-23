@@ -72,6 +72,9 @@ KERNELS: dict[str, frozenset[np.dtype]] = {
     "Mod": _names(_FLOAT, _SIGNED, _UNSIGNED),  # with fmod=1, which floats need
     "Where": _names("int8 int32 int64 uint8 uint32"),
     "Reshape": _names(_ALL), "Expand": _names(_ALL.replace(" bfloat16", "")),
+    "Transpose": _names(_ALL), "Concat": _names(_ALL), "Slice": _names(_ALL),
+    "Pad": _names(_FLOAT, "int8 int32 int64 uint8 uint32 uint64 bool"),
+    "ScatterND": _names(_ALL),  # without a reduction
 }
 
 # Kernels that onnxruntime has but jaxodide does not use, because they give wrong results. Where's float kernels give
@@ -158,11 +161,12 @@ class Graph:
         return result if gives_bool else self.cast(result, compute_dtype, dtype)
 
     def move(self, op_type: str, data: Sequence[str], dtype: np.dtype, others: Sequence[str] = (),
-             attributes: dict[str, Any] | None = None, *, data_last: bool = True) -> str:
+             attributes: dict[str, Any] | None = None, *, data_last: bool = True,
+             build: Callable[[list[str]], list[str]] | None = None) -> str:
         """`op_type`, which only moves the values of `data`, on their bits where it has no kernel for `dtype`.
 
         `others` are inputs that are not data (a condition, indices), placed before the data unless `data_last` is
-        false.
+        false; `build`, if given, makes the inputs from the data instead (for data on both sides of other inputs).
         """
         if dtype in KERNELS[op_type]:
             moved = list(data)
@@ -181,7 +185,10 @@ class Graph:
             def back(value: str) -> str:
                 narrowed = self.cast(value, wide, bits)
                 return narrowed if dtype == bits else self.op("BitCast", [narrowed], {"to": onnx_type(dtype)})
-        inputs = [*others, *moved] if data_last else [*moved, *others]
+        if build is not None:
+            inputs = build(moved)
+        else:
+            inputs = [*others, *moved] if data_last else [*moved, *others]
         return back(self.op(op_type, inputs, attributes))
 
 
@@ -511,6 +518,11 @@ def shape_constant(graph: Graph, shape: Sequence[int]) -> str:
     return graph.constant(np.array(shape, np.int64), np.int64)
 
 
+def reshape(graph: Graph, value: str, shape: Sequence[int]) -> str:
+    """Reshape to `shape`; allowzero, since otherwise ONNX takes a 0 in the shape for "the input's size"."""
+    return graph.op("Reshape", [value, shape_constant(graph, shape)], {"allowzero": 1})
+
+
 @rule("broadcast_in_dim")
 def _broadcast_in_dim(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     """Operand dimension i becomes dimension broadcast_dimensions[i] of `shape`; the others are new."""
@@ -524,10 +536,179 @@ def _broadcast_in_dim(graph: Graph, equation: Equation, inputs: list[str]) -> li
     for index, dimension in enumerate(equation.params["broadcast_dimensions"]):
         placed[dimension] = operand_shape[index]
     if tuple(placed) != operand_shape:
-        operand = graph.op("Reshape", [operand, shape_constant(graph, placed)])
+        operand = reshape(graph, operand, placed)
     if tuple(placed) == shape:
         return [operand]
     return [graph.move("Expand", [operand], dtype, [shape_constant(graph, shape)], data_last=False)]
+
+
+def _index_vector(graph: Graph, indices: Sequence[str], index_dtypes: Sequence[np.dtype]) -> str:
+    """Scalar indices as one int64 vector."""
+    columns = [reshape(graph, graph.cast(index, dtype, np.dtype(np.int64)), [1])
+               for index, dtype in zip(indices, index_dtypes, strict=True)]
+    return columns[0] if len(columns) == 1 else graph.op("Concat", columns, {"axis": 0})
+
+
+def _clamped_starts(graph: Graph, equation: Equation, indices: list[str], sizes: Sequence[int],
+                    first_index: int) -> str:
+    """XLA's dynamic slicing clamps each start index into [0, dimension - size], so that the slice fits."""
+    operand_shape = equation.in_avals[0].shape
+    index_dtypes = [np.dtype(aval.dtype) for aval in equation.in_avals[first_index:]]
+    starts = _index_vector(graph, indices, index_dtypes)
+    highest = shape_constant(graph, [dimension - size for dimension, size in zip(operand_shape, sizes, strict=True)])
+    return graph.op("Min", [graph.op("Max", [starts, shape_constant(graph, [0] * len(sizes))]), highest])
+
+
+@rule("iota")
+def _iota(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """0, 1, 2 ... along `dimension`, in `dtype` (as XLA converts each integer)."""
+    dtype, shape, dimension = np.dtype(equation.params["dtype"]), equation.params["shape"], equation.params["dimension"]
+    count = shape[dimension]
+    values = graph.op("Range", [graph.constant(0, np.int64), graph.constant(count, np.int64),
+                                graph.constant(1, np.int64)])
+    values = graph.op("Cast", [values], {"to": onnx_type(dtype)})
+    placed = [1] * len(shape)
+    placed[dimension] = count
+    values = reshape(graph, values, placed)
+    if tuple(placed) == tuple(shape):
+        return [values]
+    return [graph.move("Expand", [values], dtype, [shape_constant(graph, shape)], data_last=False)]
+
+
+@rule("reshape")
+def _reshape(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    if equation.params["dimensions"] is not None:
+        raise LoweringError("jaxodide cannot lower reshape with dimensions yet")
+    return [reshape(graph, inputs[0], equation.out_avals[0].shape)]
+
+
+@rule("squeeze")
+def _squeeze(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    return [reshape(graph, inputs[0], equation.out_avals[0].shape)]
+
+
+@rule("transpose")
+def _transpose(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    return [graph.op("Transpose", inputs, {"perm": list(equation.params["permutation"])})]
+
+
+@rule("concatenate")
+def _concatenate(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    return [graph.op("Concat", inputs, {"axis": equation.params["dimension"]})]
+
+
+def _slice(graph: Graph, operand: str, starts: Sequence[int], limits: Sequence[int],
+           strides: Sequence[int] | None = None) -> str:
+    rank = len(starts)
+    inputs = [operand, shape_constant(graph, starts), shape_constant(graph, limits),
+              shape_constant(graph, list(range(rank)))]
+    if strides is not None and any(stride != 1 for stride in strides):
+        inputs.append(shape_constant(graph, strides))
+    return graph.op("Slice", inputs)
+
+
+@rule("slice")
+def _static_slice(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    params = equation.params
+    if not equation.in_avals[0].shape:
+        return [inputs[0]]
+    return [_slice(graph, inputs[0], params["start_indices"], params["limit_indices"], params["strides"])]
+
+
+@rule("rev")
+def _rev(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    dimensions = list(equation.params["dimensions"])
+    if not dimensions:
+        return [inputs[0]]
+    # From the last element to before the first: an end below -size means "through index 0".
+    smallest = np.iinfo(np.int64).min
+    return [graph.op("Slice", [inputs[0], shape_constant(graph, [-1] * len(dimensions)),
+                               shape_constant(graph, [smallest] * len(dimensions)), shape_constant(graph, dimensions),
+                               shape_constant(graph, [-1] * len(dimensions))])]
+
+
+@rule("split")
+def _split(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    shape = equation.in_avals[0].shape
+    axis = equation.params["axis"]
+    outputs = []
+    start = 0
+    for size in equation.params["sizes"]:
+        starts = [0] * len(shape)
+        limits = list(shape)
+        starts[axis], limits[axis] = start, start + size
+        outputs.append(_slice(graph, inputs[0], starts, limits))
+        start += size
+    return outputs
+
+
+@rule("pad")
+def _pad(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """XLA's pad: `interior` padding values between neighbours, then `low` and `high` ones at the ends, where negative
+    ones remove elements instead."""
+    dtype = _dtype(equation)
+    operand, padding_value = inputs
+    shape = list(equation.in_avals[0].shape)
+    config = equation.params["padding_config"]
+    for axis, (_, _, interior) in enumerate(config):
+        if interior == 0 or shape[axis] == 0:
+            continue
+        # Each element followed by `interior` padding values, along a new axis, then all but the last ones.
+        expanded = shape[:axis + 1] + [1] + shape[axis + 1:]
+        spread = reshape(graph, operand, expanded)
+        pads = [0] * len(expanded) * 2
+        pads[len(expanded) + axis + 1] = interior
+        padded_shape = list(expanded)
+        padded_shape[axis + 1] = 1 + interior
+        spread = _pad_node(graph, spread, padding_value, pads, dtype)
+        merged = shape[:axis] + [shape[axis] * (1 + interior)] + shape[axis + 1:]
+        operand = reshape(graph, spread, merged)
+        limits = list(merged)
+        limits[axis] = shape[axis] + (shape[axis] - 1) * interior
+        operand = _slice(graph, operand, [0] * len(merged), limits)
+        shape = limits
+    if any(low < 0 or high < 0 for low, high, _ in config):  # remove first, so that the pads below are positive
+        starts = [max(-low, 0) for low, _, _ in config]
+        limits = [size - max(-high, 0) for size, (_, high, _) in zip(shape, config, strict=True)]
+        operand = _slice(graph, operand, starts, limits)
+    pads = [max(low, 0) for low, _, _ in config] + [max(high, 0) for _, high, _ in config]
+    if any(pads):
+        operand = _pad_node(graph, operand, padding_value, pads, dtype)
+    return [operand]
+
+
+def _pad_node(graph: Graph, operand: str, padding_value: str, pads: Sequence[int], dtype: np.dtype) -> str:
+    pads_name = shape_constant(graph, pads)
+    return graph.move("Pad", [operand, padding_value], dtype,
+                      build=lambda moved: [moved[0], pads_name, moved[1]])
+
+
+@rule("dynamic_slice")
+def _dynamic_slice(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    operand, *indices = inputs
+    sizes = equation.params["slice_sizes"]
+    if not sizes:
+        return [operand]
+    starts = _clamped_starts(graph, equation, indices, sizes, 1)
+    limits = graph.op("Add", [starts, shape_constant(graph, sizes)])
+    return [graph.op("Slice", [operand, starts, limits, shape_constant(graph, list(range(len(sizes))))])]
+
+
+@rule("dynamic_update_slice")
+def _dynamic_update_slice(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """The update written over the operand from the clamped start indices, as a ScatterND of every element."""
+    dtype = _dtype(equation)
+    operand, update, *indices = inputs
+    sizes = equation.in_avals[1].shape
+    if not sizes:
+        return [update]
+    if 0 in sizes:
+        return [operand]
+    starts = _clamped_starts(graph, equation, indices, sizes, 2)
+    grid = np.stack(np.meshgrid(*[np.arange(size) for size in sizes], indexing="ij"), axis=-1).astype(np.int64)
+    positions = graph.op("Add", [graph.constant(grid, np.int64), starts])
+    return [graph.move("ScatterND", [operand, update], dtype,
+                       build=lambda moved: [moved[0], positions, moved[1]])]
 
 
 @rule("copy", "copy_p")

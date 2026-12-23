@@ -9,7 +9,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Started again from scratch on 2026-12-22, from jaxort and jaxlib-wasm only. Milestone 1 (the skeleton) was done on
   2026-12-22: tracing works on JAX 0.12.2 in CPython and Pyodide, with one host CPU device, JAX's internals are
   reached through one module, and CI runs it all. Milestone 2 (computing) is in progress: jitted
-  functions run as ONNX models and eager primitives are computed with NumPy, so far for the elementwise primitives.
+  functions run as ONNX models and eager primitives are computed with NumPy, so far for the elementwise and data
+  movement primitives (161 of the 480 target doctests that pass on JAX pass on 2026-12-23).
 - The design is ADR 0001 (`docs/decisions/0001-real-jax-with-own-lowering.md`), accepted on 2026-12-22: the target
   (JAX's documentation examples), the JAX release, the opset, eager in NumPy, one host CPU device, constants as inputs,
   callbacks on the eager path, copying jaxort's writer and runtime, the runtime rules and the milestones. Follow it;

@@ -33,6 +33,22 @@ def nodes_for(op_type: str, element_type: int) -> tuple[list, list, int, int]:
         initializers.append(("shape", np.array([2, 2, 3], np.int64)))
         nodes = [("Expand", ["x", "shape"], ["z"], {})]
         rank = 3
+    elif op_type == "Transpose":
+        nodes = [("Transpose", ["x"], ["z"], {"perm": [1, 0]})]
+    elif op_type == "Concat":
+        nodes = [("Concat", ["x", "y"], ["z"], {"axis": 0})]
+    elif op_type == "Slice":
+        initializers += [("starts", np.array([0, 1], np.int64)), ("ends", np.array([1, 3], np.int64))]
+        nodes = [("Slice", ["x", "starts", "ends"], ["z"], {})]
+    elif op_type == "Pad":
+        initializers.append(("pads", np.array([1, 0, 0, 1], np.int64)))
+        nodes = [("Slice", ["y", "first", "first_end"], ["value_row"], {}),
+                 ("Reshape", ["value_row", "scalar"], ["value"], {}), ("Pad", ["x", "pads", "value"], ["z"], {})]
+        initializers += [("first", np.array([0, 0], np.int64)), ("first_end", np.array([1, 1], np.int64)),
+                         ("scalar", np.zeros(0, np.int64))]
+    elif op_type == "ScatterND":
+        initializers.append(("indices", np.array([[1], [0]], np.int64)))
+        nodes = [("ScatterND", ["x", "indices", "y"], ["z"], {})]
     elif op_type in ("Add", "Sub", "Mul", "Div", "Pow", "Max", "Min", "Mod", "Equal", "Less", "LessOrEqual",
                      "Greater", "GreaterOrEqual", "And", "Or", "Xor", "BitwiseAnd", "BitwiseOr", "BitwiseXor"):
         nodes = [(op_type, ["x", "y"], ["z"], attributes)]

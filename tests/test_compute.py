@@ -57,3 +57,16 @@ def test_eager_primitives_are_computed_with_numpy():
     assert _run("eager_path_cases.py", stand_in=True) == {
         "eager": {"numpy": 2, "onnx runs": 0}, "jit": {"numpy": 0, "onnx runs": 1},
         "debug_nans": {"numpy": 0, "onnx runs": 1}}
+
+
+@pytest.fixture(scope="module")
+def movement():
+    return _run("movement_cases.py", stand_in=False), _run("movement_cases.py", stand_in=True)
+
+
+def test_data_movement_matches_jax_bit_for_bit(movement):
+    # Exactly, NaNs and -0.0 included: data movement copies bits.
+    expected, got = movement
+    assert len(expected) == 358
+    assert [case for case, results in expected.items() if isinstance(results["jit"], str)] == []
+    assert {case: results for case, results in got.items() if results != expected[case]} == {}

@@ -177,3 +177,9 @@ def test_elementwise_primitives_match_jax(wheels: tuple[pathlib.Path, pathlib.Pa
 def test_eager_cases_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
     got, _ = _run_web(wheels, "eager_cases.py")
     assert got == _run("eager_cases.py", stand_in=False)
+
+
+def test_data_movement_matches_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "movement_cases.py")
+    expected = _run("movement_cases.py", stand_in=False)
+    assert {case: results for case, results in got.items() if results != expected[case]} == {}
