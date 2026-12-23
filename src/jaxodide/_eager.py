@@ -9,7 +9,8 @@ abstract evaluation; anything else goes to JAX's own function, and so to ONNX.
 Each rule follows XLA's semantics, as the lowering rules do (`_lowering.py`), so that eager and jitted results have
 the same bits for data movement, integer and bit operations, comparisons, select, and the operations IEEE 754 rounds
 correctly. NumPy's transcendental functions (exp, log, sin, tanh, pow ...) differ from XLA's and onnxruntime's by a
-few ulp. Like onnxruntime, NumPy keeps subnormals where XLA's CPU backend flushes them to zero.
+few ulp, and float sums and products differ in the order of their operations. Like onnxruntime, NumPy keeps
+subnormals where XLA's CPU backend flushes them to zero.
 """
 from __future__ import annotations
 
@@ -270,6 +271,74 @@ def _dynamic_update_slice(operand: np.ndarray, update: np.ndarray, *indices: np.
     result = operand.copy()
     result[tuple(slice(start, start + size) for start, size in zip(starts, update.shape, strict=True))] = update
     return result
+
+
+# ---------------------------------------------------------------- reductions
+
+
+_HALF_FLOATS = frozenset({np.dtype("float16"), np.dtype(ml_dtypes.bfloat16)})
+
+
+def _sum_or_product(function: Callable[..., Any]) -> Rule:
+    """Integers wrap in their own dtype; float16 and bfloat16 are accumulated in float32, as the lowering does."""
+    def evaluate(operand: np.ndarray, *, axes: tuple[int, ...], **params: Any) -> np.ndarray:
+        if operand.dtype in _HALF_FLOATS:
+            return function(operand.astype(np.float32), axis=axes).astype(operand.dtype)
+        return function(operand, axis=axes, dtype=operand.dtype)
+    return evaluate
+
+
+RULES["reduce_sum"] = _sum_or_product(np.sum)
+RULES["reduce_prod"] = _sum_or_product(np.prod)
+
+
+def _max_min_reduction(operand: np.ndarray, axes: tuple[int, ...], *, maximum: bool) -> np.ndarray:
+    """NaN propagates and -0.0 is below +0.0: floats are compared as integers in IEEE 754's totalOrder, every NaN
+    the largest (smallest) one. A reduction of nothing gives -inf (+inf), the lowest (highest) integer, False (True)."""
+    reduce = np.max if maximum else np.min
+    dtype = operand.dtype
+    if dtype == np.bool_:
+        return reduce(operand, axis=axes, initial=not maximum)
+    if not _is_float(dtype):
+        info = np.iinfo(dtype.name)
+        return reduce(operand, axis=axes, initial=info.min if maximum else info.max)
+    bits = np.dtype(f"int{8 * dtype.itemsize}")
+    info = np.iinfo(bits.name)
+    signed = operand.view(bits)
+    keys = np.where(signed < 0, signed ^ info.max, signed)
+    keys = np.where(np.isnan(operand), info.max if maximum else info.min, keys).astype(bits)
+    infinity = int(np.array(-np.inf if maximum else np.inf, dtype).view(bits))
+    reduced = reduce(keys, axis=axes, initial=infinity ^ info.max if infinity < 0 else infinity)
+    return np.asarray(np.where(reduced < 0, reduced ^ info.max, reduced), bits).view(dtype)
+
+
+RULES["reduce_max"] = lambda operand, *, axes, **params: _max_min_reduction(operand, axes, maximum=True)
+RULES["reduce_min"] = lambda operand, *, axes, **params: _max_min_reduction(operand, axes, maximum=False)
+
+
+def _bitwise_reduction(logical: Any, bitwise: Any, identity: int) -> Rule:
+    def evaluate(operand: np.ndarray, *, axes: tuple[int, ...]) -> np.ndarray:
+        if operand.dtype == np.bool_:
+            return logical.reduce(operand, axis=axes)
+        return bitwise.reduce(operand, axis=axes, initial=np.array(identity).astype(operand.dtype))
+    return evaluate
+
+
+RULES["reduce_and"] = _bitwise_reduction(np.logical_and, np.bitwise_and, -1)
+RULES["reduce_or"] = _bitwise_reduction(np.logical_or, np.bitwise_or, 0)
+RULES["reduce_xor"] = _bitwise_reduction(np.logical_xor, np.bitwise_xor, 0)
+
+
+def _arg_max_min(operand: np.ndarray, axes: tuple[int, ...], index_dtype: Any, *, maximum: bool) -> np.ndarray:
+    """The first maximum (minimum), or the first NaN, as NumPy's argmax and argmin give; -0.0 equals +0.0."""
+    if operand.dtype == np.dtype(ml_dtypes.bfloat16):
+        operand = operand.astype(np.float32)
+    (axis,) = axes
+    return (np.argmax if maximum else np.argmin)(operand, axis=axis).astype(index_dtype)
+
+
+RULES["argmax"] = lambda operand, *, axes, index_dtype: _arg_max_min(operand, axes, index_dtype, maximum=True)
+RULES["argmin"] = lambda operand, *, axes, index_dtype: _arg_max_min(operand, axes, index_dtype, maximum=False)
 
 
 # ---------------------------------------------------------------- dispatch

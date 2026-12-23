@@ -99,13 +99,13 @@ def test_comparison_tells_negative_from_positive_zero():
 DOT_ERROR_FACTOR = 2.0
 
 
-def check_contractions_match_jax(expected: dict, got: dict) -> None:
+def check_contractions_match_jax(expected: dict, got: dict, factor: float = DOT_ERROR_FACTOR) -> None:
     assert got.keys() == expected.keys()
     wrong = {}
     for case in expected:
         for mode in ("jit", "eager"):
             found = contraction_differences(expected[case][mode], got[case][mode], expected[case].get("scale"),
-                                            DOT_ERROR_FACTOR)
+                                            factor)
             if found:
                 wrong[f"{case} ({mode})"] = found[0]
     assert wrong == {}
@@ -127,3 +127,23 @@ def test_contraction_bound():
     assert contraction_differences(encoded(1.0), encoded(1.0 + 15 * eps), scale, 2.0) == []
     assert contraction_differences(encoded(1.0), encoded(1.0 + 25 * eps), scale, 2.0) != []
     assert contraction_differences(encoded(3, dtype=np.int32), encoded(4, dtype=np.int32), None, 2.0) != []
+    # NaN, inf and subnormals that XLA flushes are compared as by `differences`.
+    assert contraction_differences(encoded(np.nan, np.inf), encoded(-np.nan, np.inf), encoded(1.0, np.inf), 2.0) == []
+    assert contraction_differences(encoded(0.0), encoded(1e-40), encoded(1e-40), 2.0) == []
+    assert contraction_differences(encoded(np.inf), encoded(-np.inf), encoded(np.inf), 2.0) != []
+
+
+# Float sums and products may differ from XLA's by this many eps times the sum of the terms' magnitudes (for products,
+# the product's magnitude times the number of factors): measured on tests/cases/reduction_cases.py on 2026-12-23, at
+# most 0.92 (float32), 0.90 (float64), 0.73 (bfloat16) and 0.55 (float16), all in sums of 600 terms. jaxodide adds
+# float16 and bfloat16 in float32 where XLA's CPU backend adds them in their own precision, which for long sums
+# exceeds this bound: 4096 times float16 0.1 is 408.2 on XLA and 409.5 on jaxodide (exactly, 409.6).
+REDUCTION_ERROR_FACTOR = 2.0
+
+
+def test_reductions_match_jax():
+    # Maxima, minima and indices with -0.0, NaN and ties; sums that wrap; reductions of nothing.
+    expected, got = _run("reduction_cases.py", stand_in=False), _run("reduction_cases.py", stand_in=True)
+    assert len(expected) == 484
+    assert [case for case, results in expected.items() if isinstance(results["jit"], str)] == []
+    check_contractions_match_jax(expected, got, REDUCTION_ERROR_FACTOR)

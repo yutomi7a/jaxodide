@@ -1,6 +1,6 @@
 """Find the dtypes in which onnxruntime runs each operator of `_lowering.KERNELS`, and print them as JSON (last line of
-stdout): {operator: [dtype names]}, and under "Where keeps -0.0" whether Where's float32 kernel selects -0.0 as it is
-(`_lowering.AVOIDED_KERNELS`).
+stdout): {operator: [dtype names]}, and whether the kernels of `_lowering.AVOIDED_KERNELS` still give wrong results:
+"Where keeps -0.0" (Where's float32 kernel selecting -0.0), "integer ReduceSum wraps", "int64 ReduceMax is right".
 
 Each operator runs on inputs fed at run time (bfloat16 as its bits), so that onnxruntime cannot fold it away. Run on
 jaxodide's runtime: onnxruntime in CPython, onnxruntime-web in Pyodide.
@@ -11,6 +11,7 @@ import numpy as np
 
 from jaxodide import _lowering, _onnx, _runtime
 
+REDUCTIONS = {"ReduceSum", "ReduceProd", "ReduceMax", "ReduceMin"}
 BOOL_RESULT = {"Equal", "Less", "LessOrEqual", "Greater", "GreaterOrEqual", "IsNaN", "IsInf"}
 
 
@@ -52,12 +53,20 @@ def nodes_for(op_type: str, element_type: int) -> tuple[list, list, int, int]:
     elif op_type == "ScatterND":
         initializers.append(("indices", np.array([[1], [0]], np.int64)))
         nodes = [("ScatterND", ["x", "indices", "y"], ["z"], {})]
+    elif op_type in REDUCTIONS:  # over every axis
+        nodes = [(op_type, ["x"], ["z"], {"keepdims": 0})]
+        rank = 0
+    elif op_type in ("ArgMax", "ArgMin"):
+        nodes = [(op_type, ["x"], ["z"], {"axis": 1, "keepdims": 0})]
+        rank = 1
     elif op_type in ("Add", "Sub", "Mul", "Div", "Pow", "Max", "Min", "Mod", "Equal", "Less", "LessOrEqual",
                      "Greater", "GreaterOrEqual", "And", "Or", "Xor", "BitwiseAnd", "BitwiseOr", "BitwiseXor"):
         nodes = [(op_type, ["x", "y"], ["z"], attributes)]
     else:
         nodes = [(op_type, ["x"], ["z"], attributes)]
     result_type = _onnx.BOOL if op_type in BOOL_RESULT else element_type
+    if op_type in ("ArgMax", "ArgMin"):
+        result_type = _onnx.INT64
     return nodes, initializers, result_type, rank
 
 
@@ -95,8 +104,30 @@ def where_keeps_negative_zero() -> bool:
     return result.tobytes() == np.array([-0.0, -0.0], np.float32).tobytes()
 
 
+def reduction(op_type: str, values: np.ndarray) -> np.ndarray:
+    element_type = _onnx.DTYPE_TO_ONNX[values.dtype]
+    session = _runtime.build_and_load([(op_type, ["x", "axes"], ["z"], {"keepdims": 0})],
+                                      [("axes", np.array([1], np.int64))], [("x", element_type, list(values.shape))],
+                                      [("z", element_type, [values.shape[0]])])
+    return session.run({"x": values})[0]
+
+
+def integer_sums_wrap() -> bool:
+    """Whether ReduceSum wraps around as XLA's sum does, in int32."""
+    values = np.array([[np.iinfo(np.int32).min, np.iinfo(np.int32).max, np.iinfo(np.int32).min]], np.int32)
+    with np.errstate(over="ignore"):
+        return bool(reduction("ReduceSum", values)[0] == values.sum(dtype=np.int32))
+
+
+def int64_maxima_are_right() -> bool:
+    """Whether int64's ReduceMax gives the maximum of a row of 4 elements with one in [2**31, 2**32)."""
+    return bool(reduction("ReduceMax", np.array([[0, 2**31, 0, 0]], np.int64))[0] == 2**31)
+
+
 dtypes = list(_onnx.DTYPE_TO_ONNX)
 results: dict[str, object] = {op_type: sorted(dtype.name for dtype in dtypes if runs(op_type, dtype))
                               for op_type in _lowering.KERNELS}
 results["Where keeps -0.0"] = where_keeps_negative_zero()
+results["integer ReduceSum wraps"] = integer_sums_wrap()
+results["int64 ReduceMax is right"] = int64_maxima_are_right()
 print(json.dumps(results))

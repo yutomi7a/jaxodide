@@ -12,7 +12,8 @@ a wider dtype that gives the same result and cast back (`Graph.compute`), as XLA
 bfloat16 and float16 arithmetic in float32; data movement goes through the unsigned integers of the same width.
 
 Results differ from XLA's where onnxruntime computes differently: subnormals are kept where XLA's CPU backend flushes
-them to zero, and transcendental functions (exp, log, sin, tanh ...) may differ by a few ulp.
+them to zero, transcendental functions (exp, log, sin, tanh ...) may differ by a few ulp, and float sums (reductions,
+dot_general) by their order of summation; float16 and bfloat16 are summed in float32.
 """
 from __future__ import annotations
 
@@ -76,12 +77,20 @@ KERNELS: dict[str, frozenset[np.dtype]] = {
     "Pad": _names(_FLOAT, "int8 int32 int64 uint8 uint32 uint64 bool"),
     "ScatterND": _names(_ALL),  # without a reduction
     "MatMul": _names(_FLOAT, "int32 int64 uint32 uint64"),
+    "ReduceSum": _names(_FLOAT), "ReduceProd": _names(_FLOAT),
+    **{op: _names(_FLOAT, "int8 int32 uint8 bool") for op in ("ReduceMax", "ReduceMin")},
+    **{op: _names(_FLOAT, "int8 int32 int64 uint8") for op in ("ArgMax", "ArgMin")},
 }
 
-# Kernels that onnxruntime has but jaxodide does not use, because they give wrong results. Where's float kernels give
-# +0.0 where they select -0.0, so floats are selected by their bits (tests/cases/kernel_cases.py checks that this is
-# still so).
-AVOIDED_KERNELS: dict[str, frozenset[np.dtype]] = {"Where": _names(_FLOAT)}
+# Kernels that onnxruntime has but jaxodide does not use, because they give wrong results (tests/cases/kernel_cases.py
+# checks that they still do). Where's float kernels give +0.0 where they select -0.0, so floats are selected by their
+# bits. The integer ReduceSum and ReduceProd saturate where XLA's wrap (int32: INT_MIN + INT_MAX + INT_MIN gives
+# INT_MIN), and int64's go through double; in onnxruntime (not onnxruntime-web), int64's ReduceMax and ReduceMin are
+# wrong for rows of 4 elements with values in [2**31, 2**32) (the maximum of [0, 2**31, 0, 0] is 0). Those reductions
+# are folds of elementwise operators.
+AVOIDED_KERNELS: dict[str, frozenset[np.dtype]] = {
+    "Where": _names(_FLOAT), "ReduceSum": _names("int32 int64"), "ReduceProd": _names("int32 int64"),
+    "ReduceMax": _names("int64"), "ReduceMin": _names("int64")}
 
 # Where an operator has no kernel for a dtype, the wider dtype to compute in. For arithmetic each step keeps every
 # value exactly, and casting back gives XLA's result: integers wrap the same way, and float32 holds the exact result
@@ -103,6 +112,16 @@ def onnx_type(dtype: np.dtype) -> int:
         return _onnx.DTYPE_TO_ONNX[np.dtype(dtype)]
     except (KeyError, TypeError):
         raise LoweringError(f"jaxodide cannot lower values of dtype {dtype} to ONNX yet") from None
+
+
+def kernel_dtype(op_type: str, dtype: np.dtype) -> np.dtype:
+    """`dtype`, or the dtype of `_WIDER` to compute `op_type` in where onnxruntime has no kernel for it."""
+    compute_dtype = dtype
+    while compute_dtype not in KERNELS[op_type]:
+        if compute_dtype not in _WIDER:
+            raise LoweringError(f"onnxruntime has no {op_type} for {dtype}")
+        compute_dtype = _WIDER[compute_dtype]
+    return compute_dtype
 
 
 class Graph:
@@ -152,11 +171,7 @@ class Graph:
 
         The result is cast back to `dtype`, unless the operator gives bool (`gives_bool`, comparisons).
         """
-        compute_dtype = dtype
-        while compute_dtype not in KERNELS[op_type]:
-            if compute_dtype not in _WIDER:
-                raise LoweringError(f"onnxruntime has no {op_type} for {dtype}")
-            compute_dtype = _WIDER[compute_dtype]
+        compute_dtype = kernel_dtype(op_type, dtype)
         widened = [self.cast(value, dtype, compute_dtype) for value in inputs]
         result = self.op(op_type, widened, attributes)
         return result if gives_bool else self.cast(result, compute_dtype, dtype)
@@ -759,6 +774,196 @@ def _dot_general(graph: Graph, equation: Equation, inputs: list[str]) -> list[st
     if out_dtype == np.bool_:
         return [graph.op("Not", [graph.op("Equal", [product, graph.constant(0, compute_dtype)])])]
     return [graph.cast(product, compute_dtype, out_dtype)]
+
+
+# ---------------------------------------------------------------- reductions
+
+
+def _fold(graph: Graph, operand: str, shape: Sequence[int], axes: Sequence[int],
+          combine: Callable[[str, str], str], identity: Any, dtype: np.dtype) -> str:
+    """A reduction over `axes` with an elementwise operator, for those onnxruntime has no reduction of (or none that
+    is right): the reduced elements as the last axis, which `combine` halves until one element is left, an
+    `identity` appended where the count is odd."""
+    kept = [axis for axis in range(len(shape)) if axis not in axes]
+    kept_size = int(np.prod([shape[axis] for axis in kept], dtype=np.int64))
+    count = int(np.prod([shape[axis] for axis in axes], dtype=np.int64))
+    order = [*kept, *axes]
+    value = operand if order == sorted(order) else graph.op("Transpose", [operand], {"perm": order})
+    value = reshape(graph, value, [kept_size, count])
+    while count > 1:
+        if count % 2:
+            padding = _filled(graph, identity, dtype, [kept_size, 1])
+            value = graph.op("Concat", [value, padding], {"axis": 1})
+            count += 1
+        half = count // 2
+        value = combine(_slice(graph, value, [0, 0], [kept_size, half]),
+                        _slice(graph, value, [0, half], [kept_size, count]))
+        count = half
+    return reshape(graph, value, [shape[axis] for axis in kept])
+
+
+def _reduce(graph: Graph, op_type: str, elementwise: str, operand: str, dtype: np.dtype, shape: Sequence[int],
+            axes: Sequence[int], identity: Any) -> str:
+    """`op_type` (ReduceSum, ReduceMax ...) over `axes`, in a wider dtype where onnxruntime has no kernel for `dtype`
+    (sums and products wrap the same way, maxima and minima are the same values), or else as a fold with the
+    `elementwise` operator."""
+    try:
+        compute_dtype = kernel_dtype(op_type, dtype)
+    except LoweringError:
+        return _fold(graph, operand, shape, axes,
+                     lambda left, right: graph.compute(elementwise, [left, right], dtype), identity, dtype)
+    result = graph.op(op_type, [graph.cast(operand, dtype, compute_dtype), shape_constant(graph, axes)],
+                      {"keepdims": 0})
+    return graph.cast(result, compute_dtype, dtype)
+
+
+def _filled(graph: Graph, value: Any, dtype: np.dtype, shape: Sequence[int]) -> str:
+    return graph.move("Expand", [graph.constant(value, dtype)], dtype, [shape_constant(graph, shape)],
+                      data_last=False)
+
+
+def _all_bits(dtype: np.dtype) -> Any:
+    """The value with every bit set: True, or -1 and the largest unsigned integer."""
+    return True if dtype == np.bool_ else np.array(-1).astype(dtype)
+
+
+def _lowest(dtype: np.dtype) -> Any:
+    if dtype == np.bool_:
+        return False
+    return -np.inf if _is_float(dtype) else np.iinfo(dtype.name).min
+
+
+def _highest(dtype: np.dtype) -> Any:
+    if dtype == np.bool_:
+        return True
+    return np.inf if _is_float(dtype) else np.iinfo(dtype.name).max
+
+
+type Lower = Callable[[Graph, str, np.dtype, Sequence[int], Sequence[int]], str]
+
+
+def _reduction(identity: Callable[[np.dtype], Any], lower: Lower) -> Rule:
+    """A reduction rule from `lower(graph, operand, dtype, shape, axes)`. A reduction over no axes is the operand
+    itself, and one over no elements gives `identity(dtype)` everywhere, XLA's init value."""
+    def rule_function(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+        dtype = _dtype(equation)
+        shape = equation.in_avals[0].shape
+        axes = equation.params["axes"]
+        if not axes:
+            return [inputs[0]]
+        if any(shape[axis] == 0 for axis in axes):
+            return [_filled(graph, identity(dtype), dtype, equation.out_avals[0].shape)]
+        return [lower(graph, inputs[0], dtype, shape, axes)]
+    return rule_function
+
+
+# The dtype float sums and products are computed in, where it is not their own: float32 for the 16-bit floats.
+# XLA's CPU backend adds those in their own precision; float32 is more precise (tests/test_compute.py measures it).
+_ACCUMULATED = {np.dtype("float16"): np.dtype("float32"), np.dtype(ml_dtypes.bfloat16): np.dtype("float32")}
+
+
+def _sum_or_product(op_type: str, elementwise: str, identity: int) -> Lower:
+    def lower(graph: Graph, operand: str, dtype: np.dtype, shape: Sequence[int], axes: Sequence[int]) -> str:
+        compute_dtype = _ACCUMULATED.get(dtype, dtype)
+        result = _reduce(graph, op_type, elementwise, graph.cast(operand, dtype, compute_dtype), compute_dtype,
+                         shape, axes, identity)
+        return graph.cast(result, compute_dtype, dtype)
+    return lower
+
+
+RULES["reduce_sum"] = _reduction(lambda dtype: 0, _sum_or_product("ReduceSum", "Add", 0))
+RULES["reduce_prod"] = _reduction(lambda dtype: 1, _sum_or_product("ReduceProd", "Mul", 1))
+
+
+# The signed integers float bits are ordered as: the 16-bit floats' in int32, for which ReduceMax has a kernel.
+_KEY_DTYPES = {2: np.dtype("int32"), 4: np.dtype("int32"), 8: np.dtype("int64")}
+
+
+def _float_keys(graph: Graph, operand: str, dtype: np.dtype, maximum: bool) -> str:
+    """Integers in the order of IEEE 754's totalOrder, -0.0 just below +0.0, with every NaN the largest key (for a
+    maximum) or the smallest (for a minimum) of the float's width, which is a NaN's, so that NaN propagates."""
+    bits = np.dtype(f"int{8 * dtype.itemsize}")
+    info = np.iinfo(bits.name)
+    key_dtype = _KEY_DTYPES[dtype.itemsize]
+    signed = graph.cast(graph.op("BitCast", [operand], {"to": onnx_type(bits)}), bits, key_dtype)
+    nan = graph.compute("IsNaN", [operand], dtype, gives_bool=True)
+    keys = _flip_negative(graph, signed, key_dtype, info.max)
+    return graph.op("Where", [nan, graph.constant(info.max if maximum else info.min, key_dtype), keys])
+
+
+def _flip_negative(graph: Graph, signed: str, key_dtype: np.dtype, mask: int) -> str:
+    """Negative floats order the other way as integers: flipping every bit but the sign reverses them (-0.0 becomes
+    -1), and flipping them again gives the bits back."""
+    negative = graph.op("Less", [signed, graph.constant(0, key_dtype)])
+    return graph.op("Where", [negative, graph.op("BitwiseXor", [signed, graph.constant(mask, key_dtype)]), signed])
+
+
+def _max_or_min(op_type: str, elementwise: str) -> Lower:
+    """XLA's maximum and minimum: NaN propagates and -0.0 is below +0.0, so floats are compared as integer keys."""
+    maximum = op_type == "ReduceMax"
+
+    def lower(graph: Graph, operand: str, dtype: np.dtype, shape: Sequence[int], axes: Sequence[int]) -> str:
+        if not _is_float(dtype):
+            return _reduce(graph, op_type, elementwise, operand, dtype, shape, axes,
+                           _lowest(dtype) if maximum else _highest(dtype))
+        bits = np.dtype(f"int{8 * dtype.itemsize}")
+        key_dtype = _KEY_DTYPES[dtype.itemsize]
+        keys = _float_keys(graph, operand, dtype, maximum)
+        info = np.iinfo(key_dtype.name)
+        reduced = _reduce(graph, op_type, elementwise, keys, key_dtype, shape, axes, info.min if maximum else info.max)
+        signed = _flip_negative(graph, reduced, key_dtype, int(np.iinfo(bits.name).max))
+        return graph.op("BitCast", [graph.cast(signed, key_dtype, bits)], {"to": onnx_type(dtype)})
+    return lower
+
+
+RULES["reduce_max"] = _reduction(_lowest, _max_or_min("ReduceMax", "Max"))
+RULES["reduce_min"] = _reduction(_highest, _max_or_min("ReduceMin", "Min"))
+
+
+def _bitwise_reduction(boolean: str, bitwise: str, identity: Callable[[np.dtype], Any]) -> Rule:
+    """And, or and xor over the axes. bool's and and or are its minimum and maximum."""
+    def lower(graph: Graph, operand: str, dtype: np.dtype, shape: Sequence[int], axes: Sequence[int]) -> str:
+        if dtype == np.bool_ and boolean in ("And", "Or"):
+            return _reduce(graph, "ReduceMin" if boolean == "And" else "ReduceMax", boolean, operand, dtype, shape,
+                           axes, identity(dtype))
+        elementwise = boolean if dtype == np.bool_ else bitwise
+        return _fold(graph, operand, shape, axes,
+                     lambda left, right: graph.compute(elementwise, [left, right], dtype), identity(dtype), dtype)
+    return _reduction(identity, lower)
+
+
+RULES["reduce_and"] = _bitwise_reduction("And", "BitwiseAnd", _all_bits)
+RULES["reduce_or"] = _bitwise_reduction("Or", "BitwiseOr", lambda dtype: np.zeros((), dtype))
+RULES["reduce_xor"] = _bitwise_reduction("Xor", "BitwiseXor", lambda dtype: np.zeros((), dtype))
+
+
+def _arg_max_or_min(op_type: str) -> Rule:
+    """The index of the first maximum (minimum) along the axis, as JAX's comparator gives it: the first NaN, if there
+    is one; -0.0 and +0.0 are equal."""
+    def lower(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+        dtype = _dtype(equation)
+        operand = inputs[0]
+        (axis,) = equation.params["axes"]
+        attributes = {"axis": axis, "keepdims": 0}
+        if dtype == np.uint64:  # with its top bit flipped, it orders as int64
+            int64 = np.dtype(np.int64)
+            operand = graph.op("BitwiseXor", [graph.op("BitCast", [operand], {"to": onnx_type(int64)}),
+                                              graph.constant(np.iinfo(np.int64).min, int64)])
+            dtype = int64
+        compute_dtype = kernel_dtype(op_type, dtype)
+        index = graph.op(op_type, [graph.cast(operand, dtype, compute_dtype)], attributes)  # int64
+        if _is_float(dtype):
+            nan = graph.compute("IsNaN", [operand], dtype, gives_bool=True)
+            first_nan = graph.op("ArgMax", [graph.op("Cast", [nan], {"to": onnx_type(np.dtype(np.uint8))})],
+                                 attributes)
+            any_nan = graph.op("ReduceMax", [nan, shape_constant(graph, [axis])], {"keepdims": 0})
+            index = graph.op("Where", [any_nan, first_nan, index])
+        return [graph.cast(index, np.dtype(np.int64), np.dtype(equation.params["index_dtype"]))]
+    return lower
+
+
+RULES["argmax"] = _arg_max_or_min("ArgMax")
+RULES["argmin"] = _arg_max_or_min("ArgMin")
 
 
 @rule("copy", "copy_p")

@@ -13,7 +13,7 @@ import subprocess
 
 import pytest
 from test_jaxodide import ARRAY_ERROR, ARRAY_NEEDS_COMPUTING, NEEDS_COMPUTING, _run
-from test_compute import check_contractions_match_jax, check_matches_jax
+from test_compute import REDUCTION_ERROR_FACTOR, check_contractions_match_jax, check_matches_jax
 from test_lowering import check_kernels
 from test_runtime import check_round_trips
 
@@ -166,7 +166,7 @@ def test_every_dtype_round_trips_on_onnxruntime_web(wheels: tuple[pathlib.Path, 
 
 def test_kernels_are_those_of_onnxruntime_web(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
     got, _ = _run_web(wheels, "kernel_cases.py")
-    check_kernels(got)
+    check_kernels(got, int64_maxima_are_right=True)
 
 
 def test_elementwise_primitives_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
@@ -188,3 +188,8 @@ def test_data_movement_matches_jax(wheels: tuple[pathlib.Path, pathlib.Path]) ->
 def test_dot_general_matches_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
     got, _ = _run_web(wheels, "dot_cases.py")
     check_contractions_match_jax(_run("dot_cases.py", stand_in=False), got)
+
+
+def test_reductions_match_jax(wheels: tuple[pathlib.Path, pathlib.Path]) -> None:
+    got, _ = _run_web(wheels, "reduction_cases.py")
+    check_contractions_match_jax(_run("reduction_cases.py", stand_in=False), got, REDUCTION_ERROR_FACTOR)
