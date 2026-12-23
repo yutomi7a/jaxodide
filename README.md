@@ -2,8 +2,8 @@
 
 jaxodide runs the real [`jax`](https://github.com/jax-ml/jax) package (0.12.2) in [Pyodide](https://pyodide.org), the
 CPython build for the browser, where jaxlib cannot be installed. JAX's own Python code does the tracing and the
-transformations; jaxodide replaces jaxlib and will lower the primitives of JAX's jaxprs to ONNX, to run them on
-onnxruntime-web.
+transformations; jaxodide replaces jaxlib and lowers the primitives of JAX's jaxprs to ONNX itself, to run them on
+onnxruntime-web (onnxruntime in CPython).
 
 **jaxodide is *unofficial***: it is not affiliated with or endorsed by Google, the JAX authors or the Pyodide project.
 
@@ -29,6 +29,17 @@ on top of:
   over NumPy arrays, so that `jax.device_put` gives arrays that print and behave as JAX's; everything else that needs
   XLA is a placeholder, and lowering to StableHLO raises.
 
+Computing replaces XLA in two places (`_execute.py`, `_eager.py`):
+
+- A jitted function is lowered to one ONNX model per jaxpr: `_lowering.py` has a rule per primitive that emits ONNX
+  nodes, with XLA's semantics as the specification (integer division by zero, saturating conversions, -0.0 ...). The
+  model is cached while JAX keeps the jaxpr and runs on onnxruntime 1.31.1, or onnxruntime-web 1.31.1 in Pyodide.
+- An eager primitive is computed with NumPy, by rules with the same semantics, where NumPy can compute it; anything
+  else goes through JAX's own dispatch to an ONNX model.
+
+Results have XLA's bits, except that subnormals are kept where XLA's CPU backend flushes them to zero and that
+transcendental functions (exp, log, sin, tanh, pow ...) may differ by a few ulp; the tests measure both.
+
 In Pyodide, JAX 0.12.2 needs ml_dtypes 0.7, which Pyodide 314 does not ship yet: install the wheel that
 `native/build_ml_dtypes.sh` builds together with jaxodide's own wheel, then `jax` and `opt_einsum` without
 dependencies (`jax` requires jaxlib, which jaxodide replaces):
@@ -39,18 +50,35 @@ await micropip.install(["ml_dtypes-0.7.0-cp314-cp314-pyemscripten_2026_0_wasm32.
                         "jaxodide-0.0.0-py3-none-any.whl", "jax==0.12.2", "opt_einsum"], deps=False)
 import jaxodide
 jax = jaxodide.install()   # before anything imports jax; from now on `import jax` is the real JAX
-print(jax.make_jaxpr(lambda x: jax.numpy.sin(x) * 2)(1.0))
+import jax.numpy as jnp
+
+x = jnp.arange(3.0)
+print(repr(x + 1))                           # Array([1., 2., 3.], dtype=float32)
+print(jax.jit(lambda x: x * 2 + 1)(x))       # [1. 3. 5.]
+print(jax.make_jaxpr(lambda x: x * 2 + 1)(x))
 ```
+
+Both computations run ONNX models: many `jax.numpy` functions, `jnp.add` among them, are jitted in JAX itself.
+Primitives applied outside of jit, such as `jax.lax.add(x, x)` or the steps of `jnp.arange`, are computed with NumPy.
+
+onnxruntime-web is not part of the wheel: at the first computation that runs an ONNX model, jaxodide downloads its
+three files (1.31.1, from the jsDelivr CDN), checks each against the SHA-256 written in `_runtime.py`, and runs them.
+Each model run waits for onnxruntime-web with Pyodide's `run_sync`, which needs JavaScript Promise Integration
+(JSPI) in the browser or Node.js.
 
 ## Development
 
 ```sh
 uv sync --extra test
-uv run --extra test pytest -q tests/test_jaxodide.py
+uv run --extra test pytest -q tests/test_jaxodide.py tests/test_target.py tests/test_runtime.py \
+    tests/test_lowering.py tests/test_compute.py
+uv run --extra test --with ty==1.5.0 ty check
 ```
 
 On CPython the tests use jaxlib's own compiled modules in place of the WebAssembly build, run each script in
-`tests/cases/` on real JAX and on jaxodide, and compare the results.
+`tests/cases/` on real JAX and on jaxodide, and compare the results: jaxprs as text, computed values by their bytes
+(`tests/compare.py`). `tests/test_pyodide.py` runs the same scripts in Pyodide 314 on Node.js, once jaxlib-wasm and
+the ml_dtypes wheel are built and `tests/web` is installed (see `CLAUDE.md`).
 
 ## License
 
