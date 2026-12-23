@@ -5,6 +5,8 @@ CPython build for the browser, where jaxlib cannot be installed. JAX's own Pytho
 transformations; jaxodide replaces jaxlib and lowers the primitives of JAX's jaxprs to ONNX itself, to run them on
 onnxruntime-web (onnxruntime in CPython).
 
+Documentation: <https://yutomi7a.github.io/jaxodide/>
+
 **jaxodide is *unofficial***: it is not affiliated with or endorsed by Google, the JAX authors or the Pyodide project.
 
 ## Status

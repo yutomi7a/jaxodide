@@ -47,5 +47,12 @@ nav:
       - Status: user_guide/status.md
       - Differences from XLA: user_guide/differences_from_xla.md
       - Performance and memory: user_guide/performance.md
+  - Reference:
+      - API: reference/api.md
+      - Primitives: reference/primitives.md
+      - Target set: reference/target.md
   - Developer guide:
+      - Architecture: developer_guide/architecture.md
+      - Contributing: developer_guide/contributing.md
+      - jaxlib-wasm: developer_guide/jaxlib_wasm.md
       - "Decision 0001: real JAX, own lowering": decisions/0001-real-jax-with-own-lowering.md

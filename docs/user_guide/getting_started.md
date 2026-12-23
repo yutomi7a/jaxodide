@@ -5,8 +5,8 @@ supports one JAX release at a time, the one jaxlib-wasm is built from: **JAX 0.1
 
 !!! note "Not released yet"
     jaxodide is not on PyPI yet. Until it is, build its wheel and the ml_dtypes wheel from the repository (see
-    [`native/`](https://github.com/yutomi7a/jaxodide/blob/main/native/README.md)) and install those files in place
-    of the names below.
+    [Building the wheels](../developer_guide/contributing.md#building-the-wheels)) and install those files in
+    place of the names below.
 
 ## Install
 

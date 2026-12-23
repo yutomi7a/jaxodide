@@ -43,6 +43,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - `tests/cases/` scripts that print results as JSON; `native_from_jaxlib.py` gives jaxlib's own compiled modules in
   place of the WebAssembly build.
 - `docs/` the site's pages (zensical, `mkdocs.yml`); `docs/decisions/` the ADRs, which are pages of the site too
+- `scripts/` `gen_primitives.py` (writes `docs/reference/primitives.md` from the rule tables; `tests/test_docs.py`
+  checks it is current) and `gen_target.py` (writes `docs/reference/target.md` from the target set's results)
 - `tests/target/` the harness of the target set (ADR 0001): `doctests.py` (docstring examples), `pages.py` (tutorial
   pages), `run.py` (runs them with real JAX or jaxodide and compares; `EXCLUDED` pages, and `PARTLY_EXCLUDED`
   sections of pages), `fetch_docs.sh`.

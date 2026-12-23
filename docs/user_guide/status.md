@@ -18,10 +18,12 @@ As of 2026-12-23:
 - **Reductions**: sums, products, maxima and minima, `all`, `any`, `argmax` and `argmin`.
 - **Contractions**: `dot_general` (`jnp.dot`, `matmul`, `einsum`).
 
+[Primitives](../reference/primitives.md) lists every primitive of JAX and what jaxodide does with it.
+
 In every dtype JAX has, except complex: float16, bfloat16, float32, float64, the signed and unsigned integers of 8 to
 64 bits, and bool; with `jax_enable_x64` too.
 
-The [target set](../decisions/0001-real-jax-with-own-lowering.md#target) measures progress: of the docstring examples
+The [target set](../reference/target.md) measures progress: of the docstring examples
 of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 222 of 480 pass on jaxodide; of
 JAX's tutorial pages, 1 of 17 (`101/pytrees.md`).
 

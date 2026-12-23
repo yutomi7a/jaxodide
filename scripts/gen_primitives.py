@@ -1,0 +1,117 @@
+"""Write docs/reference/primitives.md: every primitive JAX defines, and whether jaxodide lowers it for jit
+(`_lowering.RULES`) and computes it with NumPy when applied eagerly (`_eager.RULES`).
+
+Run with real JAX (jaxodide's rule tables need no `install()`): `uv run --extra test python scripts/gen_primitives.py`.
+tests/test_docs.py checks that the page is current.
+"""
+from __future__ import annotations
+
+import sys
+import textwrap
+from pathlib import Path
+
+PAGE = Path(__file__).resolve().parent.parent / "docs" / "reference" / "primitives.md"
+
+# The public modules whose import defines JAX's primitives (some are defined only when their module is imported).
+MODULES = ["jax", "jax.numpy", "jax.numpy.fft", "jax.numpy.linalg", "jax.lax", "jax.nn", "jax.random", "jax.scipy",
+           "jax.scipy.linalg", "jax.scipy.special", "jax.scipy.signal", "jax.experimental.shard_map"]
+
+# Where JAX defines primitives, by the section of the page they go in, in order.
+SECTIONS = {
+    "jax._src.lax.lax": "lax", "jax._src.lax.slicing": "Slicing and indexing",
+    "jax._src.lax.trig": "Trigonometric functions", "jax._src.lax.exp_log": "Exponentials and logarithms",
+    "jax._src.lax.special": "Special functions", "jax._src.lax.windowed_reductions": "Windowed reductions",
+    "jax._src.lax.convolution": "Convolutions", "jax._src.lax.fft": "FFT", "jax._src.lax.ann": "Approximate top-k",
+    "jax._src.lax.scaled_dot": "lax", "jax._src.lax.linalg": "Linear algebra",
+    "jax._src.lax.control_flow.loops": "Control flow", "jax._src.lax.control_flow.conditionals": "Control flow",
+    "jax._src.lax.control_flow.solves": "Control flow",
+    "jax._src.random.prng": "Random numbers", "jax._src.random.core": "Random numbers",
+    "jax._src.random.threefry2x32": "Random numbers", "jax._src.random.philox2x32": "Random numbers",
+    "jax._src.random.philox4x32": "Random numbers", "jax._src.random.threefry4x32": "Random numbers",
+    "jax._src.pjit": "Calls and transformations", "jax._src.custom_derivatives": "Calls and transformations",
+    "jax._src.custom_batching": "Calls and transformations", "jax._src.ad_util": "Calls and transformations",
+    "jax._src.ad_checkpoint": "Calls and transformations", "jax._src.interpreters.ad": "Calls and transformations",
+    "jax._src.core": "Calls and transformations", "jax._src.dispatch": "Calls and transformations",
+    "jax._src.debugging": "Callbacks", "jax._src.callback": "Callbacks",
+}
+# Outside the scope of ADR 0001: several devices, accelerators, mutable state and export.
+OUTSIDE = {
+    "jax._src.lax.parallel": "parallel (several devices)", "jax._src.shard_map": "parallel (several devices)",
+    "jax._src.custom_partitioning": "parallel (several devices)",
+    "jax._src.cudnn.fused_attention_stablehlo": "cuDNN", "jax._src.cudnn.scaled_matmul_stablehlo": "cuDNN",
+    "jax._src.cudnn.fusion": "cuDNN",
+    "jax._src.state.primitives": "state", "jax._src.state.discharge": "state", "jax._src.hijax": "state",
+    "jax._src.export.shape_poly": "export", "jax._src.export._export": "export", "jax._src.ffi": "FFI",
+    "jax._src.xla_metadata": "XLA metadata",
+}
+
+
+def primitives() -> dict[str, str]:
+    """Each primitive's name and the module that defines it: of the modules that hold it, the one that is not a
+    package (packages re-export their modules' primitives) and, of those, the first by name."""
+    import importlib
+
+    for module in MODULES:
+        importlib.import_module(module)
+    from jax._src import core
+
+    found: dict[str, str] = {}
+    for name, module in sorted(sys.modules.items()):
+        if not name.startswith("jax._src") or module is None or hasattr(module, "__path__"):
+            continue
+        for value in list(vars(module).values()):
+            if isinstance(value, core.Primitive) and value.name not in found:
+                found[value.name] = name
+    return found
+
+
+def render() -> str:
+    from jaxodide import _eager, _lowering
+
+    defined = primitives()
+    unknown = sorted(set(defined.values()) - set(SECTIONS) - set(OUTSIDE))
+    if unknown:
+        raise ValueError(f"primitives defined in modules without a section: {unknown}")
+    lowered, eager = set(_lowering.RULES), set(_eager.RULES)
+    in_scope = {name: module for name, module in defined.items() if module in SECTIONS}
+    introduction = (
+        f"The {len(defined)} primitives JAX {sys.modules['jax'].__version__} defines, and what jaxodide does with "
+        "each: **jit** means it is lowered to ONNX, so that it computes inside a jitted function; **eager** that it is "
+        "computed with NumPy when applied outside of `jit`. A primitive that is lowered but has no NumPy rule runs as "
+        "a one-primitive ONNX model when applied eagerly (`dot_general`, by design: NumPy is slow at it in Pyodide). "
+        "Calls (`jit`, the custom derivative calls) are inlined into the model of the function that makes them.")
+    lines = [
+        "<!-- Generated by scripts/gen_primitives.py. Do not edit by hand. -->",
+        "",
+        "# Primitives",
+        "",
+        textwrap.fill(introduction, 120),
+        "",
+        f"jaxodide lowers {len(lowered & set(in_scope))} of the {len(in_scope)} primitives in its scope.",
+        "",
+    ]
+    for section in dict.fromkeys(SECTIONS.values()):
+        names = sorted(name for name, module in in_scope.items() if SECTIONS[module] == section)
+        if not names:
+            continue
+        done = len([name for name in names if name in lowered])
+        lines += [f"## {section}", "", f"{done} of {len(names)} lowered.", "", "| Primitive | jit | eager |",
+                  "|---|:-:|:-:|"]
+        lines += [f"| `{name}` | {'yes' if name in lowered else ''} | {'yes' if name in eager else ''} |"
+                  for name in names]
+        lines.append("")
+    lines += ["## Outside the scope", "",
+              "Primitives for several devices, accelerators, mutable state and export, which ADR 0001 leaves out of "
+              "the scope:", ""]
+    for group in dict.fromkeys(OUTSIDE.values()):
+        names = sorted(name for name, module in defined.items() if OUTSIDE.get(module) == group)
+        lines.append(f"- {group} ({len(names)}): " + ", ".join(f"`{name}`" for name in names))
+    lines.append("")
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    if "--print" in sys.argv:
+        print(render(), end="")
+    else:
+        PAGE.write_text(render())

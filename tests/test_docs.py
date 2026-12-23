@@ -1,5 +1,5 @@
 """The site's pages in docs/: their examples print the same on jaxodide as on real JAX, the outputs they show are
-JAX's, their links resolve, and every page is in the site's navigation (mkdocs.yml).
+JAX's, their links resolve, every page is in the site's navigation (mkdocs.yml), and the Primitives page is current.
 
 The Python blocks of a page run in order in one namespace, in a new process: once on real JAX, without the lines
 that import and install jaxodide, and once on jaxodide, installed with jaxlib's own compiled modules (as in
@@ -125,3 +125,12 @@ def test_relative_links_resolve(page):
 def test_every_page_is_in_the_site_navigation():
     listed = set(re.findall(r"[\w/.-]+\.md", (ROOT / "mkdocs.yml").read_text()))
     assert listed == {_page_id(page) for page in PAGES}
+
+
+def test_primitives_page_is_current():
+    # In a new process: the generator imports JAX's modules, which must not be jaxodide's here.
+    process = subprocess.run([sys.executable, str(ROOT / "scripts" / "gen_primitives.py"), "--print"],
+                             capture_output=True, text=True, timeout=600, check=False, cwd=ROOT)
+    assert process.returncode == 0, process.stderr[-3000:]
+    page = DOCS / "reference" / "primitives.md"
+    assert process.stdout == page.read_text(), "run: uv run --extra test python scripts/gen_primitives.py"
