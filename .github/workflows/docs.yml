@@ -16,11 +16,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       # The repository uses SHA-256 object IDs; actions/checkout supports them from v6 on.
       - uses: actions/checkout@v7
@@ -31,5 +28,16 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
+
+  # A separate job: deploy-pages looks the artifact up by name, and right after the upload, in the same job, the
+  # lookup can find nothing yet (actions/deploy-pages#451). A failed deploy can then be re-run on its own, without
+  # uploading a second artifact of the same name.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v5
