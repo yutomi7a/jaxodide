@@ -6,7 +6,8 @@ Usage: python pages.py <page.md> [--without-section LABEL] ... [--without-line L
 heading of the same or a higher level; `--without-line` leaves out a line of code, written exactly as in the page
 (run.py's `PARTLY_EXCLUDED`).
 
-The cells run in order in one namespace, as in the notebook that the documentation build executes. What a cell shows
+The cells run in order in one namespace, as in the notebook that the documentation build executes, after importing
+JAX (whose import draws from NumPy's global generator) and seeding that generator and Python's `random` (`SEED`). What a cell shows
 is what it prints, then the `repr` of its last line if that is an expression whose value is not None (and the line
 does not end in `;`), as IPython displays it, or the exception it raised, as `%xmode minimal` shows it. The magics
 that the pages use are handled as follows: `%xmode` and shell commands (`!pip install ...`) are ignored, `%time` and `%timeit` run their statement once
@@ -129,7 +130,19 @@ def run_cell(source: str, namespace: dict[str, Any]) -> dict[str, str]:
     return {"output": stdout.getvalue(), "stderr": stderr.getvalue(), "error": error}
 
 
+# The seed of NumPy's global generator and of Python's `random`, set before a page runs: some pages draw data from them
+# without a seed (101/pytrees.md trains on `np.random.normal`), and their output would differ from run to run.
+SEED = 0
+
+
 def run_page(text: str) -> list[dict[str, Any]]:
+    import random  # noqa: PLC0415
+
+    import jax  # noqa: F401, PLC0415  (importing JAX draws from NumPy's generator; jaxodide.install() imports it)
+    import numpy as np  # noqa: PLC0415
+
+    random.seed(SEED)
+    np.random.seed(SEED)
     namespace: dict[str, Any] = {"__name__": "__main__"}
     results = []
     for cell in cells(text):

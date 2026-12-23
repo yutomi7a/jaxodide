@@ -59,6 +59,23 @@ def test_pages_compare_apart_from_object_addresses():
     assert run.first_difference([cell], [{**cell, "output": "other\n"}]) is not None
 
 
+def test_known_differences_compare_errors_but_not_output():
+    cell = {"output": "0.40110114\n", "error": "", "raises": False}
+    other = {**cell, "output": "0.40110111\n"}
+    assert run.first_difference([cell, cell], [cell, other], {1: "reason"}) is None
+    assert run.first_difference([cell, cell], [other, cell], {1: "reason"}) is not None  # only the listed cell
+    assert run.first_difference([cell], [{**other, "error": "ValueError: x"}], {0: "reason"}) is not None
+
+
+def test_pages_run_seeded():
+    text = "```{code-cell}\nimport random\nimport numpy as np\nprint(np.random.normal(), random.random())\n```\n"
+    first = pages.run_page(text)
+    import numpy as np  # noqa: PLC0415
+
+    np.random.normal()  # whatever ran before, the page starts from the seed
+    assert pages.run_page(text) == first
+
+
 def test_doctests_are_those_jax_defines():
     names = {test.name for test in doctests.doctests()}
     assert "jax.numpy.ndarray.at" in names  # a property of jax.Array

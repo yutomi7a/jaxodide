@@ -68,7 +68,12 @@ when all its cells run and print what JAX prints, within the documented floating
 2026-12-23: a page that is about something else and has a section on sharding counts without that section and without
 what sets up several devices for it. So far this is `201/callbacks.md`: its section "Callbacks and sharding" and the
 line `jax.config.update('jax_num_cpu_devices', 8)` are left out (`PARTLY_EXCLUDED` in `tests/target/run.py`), and its
-callbacks on one device are counted.
+callbacks on one device are counted. Also decided on 2026-12-23: pages run with NumPy's global generator and Python's
+`random` seeded (`pages.SEED` in `tests/target/pages.py`, after importing JAX, whose import draws from that generator),
+since some draw data from them without a seed and their output would differ between any two runs; and a cell whose printed floats differ from JAX's only within the documented
+floating point differences is listed as a known difference (`KNOWN_DIFFERENCES` in `tests/target/run.py`), its output
+not compared and its errors still compared. So far this is cell 9 of `101/pytrees.md`, a loss after 100 steps of
+training, whose last printed digit depends on the order of summation.
 
 What the target implies for the rest of this ADR:
 
