@@ -21,6 +21,8 @@ def nodes_for(op_type: str, element_type: int) -> tuple[list, list, int, int]:
     attributes: dict = {}
     if op_type == "Mod":
         attributes = {"fmod": 1}
+    if op_type == "BitShift":
+        attributes = {"direction": "LEFT"}
     if op_type in ("Cast", "BitCast"):
         attributes = {"to": element_type}
     rank = 2
@@ -60,7 +62,8 @@ def nodes_for(op_type: str, element_type: int) -> tuple[list, list, int, int]:
         nodes = [(op_type, ["x"], ["z"], {"axis": 1, "keepdims": 0})]
         rank = 1
     elif op_type in ("Add", "Sub", "Mul", "Div", "Pow", "Max", "Min", "Mod", "Equal", "Less", "LessOrEqual",
-                     "Greater", "GreaterOrEqual", "And", "Or", "Xor", "BitwiseAnd", "BitwiseOr", "BitwiseXor"):
+                     "Greater", "GreaterOrEqual", "And", "Or", "Xor", "BitwiseAnd", "BitwiseOr", "BitwiseXor",
+                     "BitShift"):
         nodes = [(op_type, ["x", "y"], ["z"], attributes)]
     else:
         nodes = [(op_type, ["x"], ["z"], attributes)]

@@ -62,6 +62,66 @@ for _name, _function in (("add", np.add), ("sub", np.subtract), ("mul", np.multi
     RULES[_name] = lambda *operands, _function=_function, **params: _function(*operands)
 
 
+RULES["add_any"] = lambda left, right: np.add(left, right)
+RULES["square"] = lambda operand: np.multiply(operand, operand)
+
+
+@rule("one_minus_square")
+def _one_minus_square(operand: np.ndarray) -> np.ndarray:
+    """(1 + x) * (1 - x), as JAX lowers it."""
+    one = np.ones_like(operand)
+    return np.multiply(np.add(one, operand), np.subtract(one, operand))
+
+
+def _shift(value: np.ndarray, amount: np.ndarray, kind: str) -> np.ndarray:
+    """XLA's shifts on the bits as unsigned integers: an amount at or above the width (negative ones too) gives 0,
+    and for shift_right_arithmetic the sign bit everywhere."""
+    dtype = value.dtype
+    unsigned = np.dtype(_BITS[dtype.itemsize])
+    width = 8 * dtype.itemsize
+    bits, amounts = value.view(unsigned), amount.view(unsigned)
+    too_far = amounts >= width
+    safe = np.where(too_far, np.zeros_like(amounts), amounts)
+    if kind == "arithmetic":
+        signed = np.dtype(f"int{width}")
+        shifted = value.view(signed) >> np.where(too_far, np.full_like(amounts, width - 1), amounts).astype(signed)
+        return shifted.view(dtype)
+    shifted = (bits << safe) if kind == "left" else (bits >> safe)
+    return np.where(too_far, np.zeros_like(bits), shifted).view(dtype)
+
+
+RULES["shift_left"] = lambda value, amount: _shift(value, amount, "left")
+RULES["shift_right_logical"] = lambda value, amount: _shift(value, amount, "logical")
+RULES["shift_right_arithmetic"] = lambda value, amount: _shift(value, amount, "arithmetic")
+# NumPy counts the bits of a negative integer's magnitude: the bits of two's complement are the unsigned view's.
+RULES["population_count"] = lambda operand: np.bitwise_count(
+    operand.view(_BITS[operand.dtype.itemsize])).astype(operand.dtype)
+
+
+@rule("clz")
+def _clz(operand: np.ndarray) -> np.ndarray:
+    """The width less the number of bits of x | x >> 1 | x >> 2 ..., which sets every bit below the highest one."""
+    unsigned = np.dtype(_BITS[operand.dtype.itemsize])
+    width = 8 * operand.dtype.itemsize
+    bits = operand.view(unsigned).copy()
+    step = 1
+    while step < width:
+        bits |= bits >> unsigned.type(step)
+        step *= 2
+    return (width - np.bitwise_count(bits).astype(np.int64)).astype(operand.dtype)
+
+
+@rule("bitcast_convert_type")
+def _bitcast_convert_type(operand: np.ndarray, *, new_dtype: Any) -> np.ndarray:
+    """The same bits; between widths, the narrower elements along the last axis, little-endian as on XLA's CPU."""
+    target = np.dtype(new_dtype)
+    source = np.ascontiguousarray(operand)
+    if source.dtype.itemsize > target.itemsize:
+        return source.reshape((*source.shape, 1)).view(target)
+    result = source.view(target)
+    return result.reshape(source.shape[:-1]) if source.dtype.itemsize < target.itemsize else result
+
+
 @rule("sign")
 def _sign(operand: np.ndarray) -> np.ndarray:
     if not _is_float(operand.dtype):

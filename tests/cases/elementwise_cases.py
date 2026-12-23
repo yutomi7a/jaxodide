@@ -3,7 +3,9 @@
 
 Run with real JAX, or after `jaxodide.install()`: tests/test_compute.py compares the bytes, which must be equal apart
 from the documented differences. Binary primitives take every pair of edge values (0, -0, inf, nan, the integer
-limits, so also x / 0 and INT_MIN / -1). Subnormals are left out here: XLA's CPU backend flushes them to zero.
+limits, so also x / 0 and INT_MIN / -1); shifts take amounts up to twice the width, and negative ones; bitcasts go to
+every dtype of the same width and to and from bytes. Subnormals are left out here: XLA's CPU backend flushes them to
+zero.
 """
 import json
 
@@ -51,7 +53,10 @@ def run(function, *args) -> dict:
     return results
 
 
-UNARY = {"neg": lax.neg, "abs": lax.abs, "sign": lax.sign}
+UNARY = {"neg": lax.neg, "abs": lax.abs, "sign": lax.sign, "square": lax.square,
+         "one_minus_square": lax.one_minus_square}
+SHIFTS = {"shift_left": lax.shift_left, "shift_right_logical": lax.shift_right_logical,
+          "shift_right_arithmetic": lax.shift_right_arithmetic}
 FLOAT_UNARY = {"floor": lax.floor, "ceil": lax.ceil, "is_finite": lax.is_finite, "exp": lax.exp, "log": lax.log,
                "sin": lax.sin, "cos": lax.cos, "tanh": lax.tanh, "sqrt": lax.sqrt}
 BINARY = {"add": lax.add, "sub": lax.sub, "mul": lax.mul, "div": lax.div, "rem": lax.rem, "max": lax.max,
@@ -78,6 +83,14 @@ def cases(dtype_names: list[str]) -> dict:
             for primitive, function in LOGICAL.items():
                 results[f"{primitive} {name}"] = run(function, left, right)
             results[f"not {name}"] = run(lax.bitwise_not, values)
+            results[f"population_count {name}"] = run(lax.population_count, values)
+            results[f"clz {name}"] = run(lax.clz, values)
+            width = 8 * values.dtype.itemsize
+            amounts = jax.device_put(np.array([0, 1, 3, width - 1, width, width + 1, 2 * width], host.dtype))
+            if host.dtype.kind == "i":
+                amounts = jax.device_put(np.append(np.asarray(amounts), np.array([-1, -width], host.dtype)))
+            for primitive, function in SHIFTS.items():
+                results[f"{primitive} {name}"] = run(function, left, amounts[None, :])
         for exponent in POWERS if is_float(name) else [exponent for exponent in POWERS if exponent >= 0]:
             results[f"integer_pow {exponent} {name}"] = run(lambda x, y=exponent: lax.integer_pow(x, y), values)
         for primitive, function in BINARY.items():
@@ -87,6 +100,17 @@ def cases(dtype_names: list[str]) -> dict:
         results[f"select_n bool {name}"] = run(lax.select_n, which, values, reversed_values)
         index = jax.device_put((np.arange(len(values)) % 3).astype(np.int32))
         results[f"select_n int32 {name}"] = run(lax.select_n, index, values, reversed_values, zeros)
+        for target in [*dtype_names, "uint8"]:
+            target_dtype = ml_dtypes.bfloat16 if target == "bfloat16" else np.dtype(target)
+            if values.dtype.itemsize == target_dtype.itemsize or target == "uint8":
+                results[f"bitcast {name} {target}"] = run(
+                    lambda x, t=target_dtype: lax.bitcast_convert_type(x, t), values)
+        width = values.dtype.itemsize
+        if width > 1:
+            data = jax.device_put(np.arange(3 * width, dtype=np.uint8).reshape(3, width) * 37)
+            results[f"bitcast uint8 {name}"] = run(lambda x, t=values.dtype: lax.bitcast_convert_type(x, t), data)
+        if is_float(name):
+            results[f"add_any {name}"] = run(jax.grad(lambda x: (x * x).sum()), values)
         for target in [*dtype_names, "bool"]:
             target_dtype = ml_dtypes.bfloat16 if target == "bfloat16" else np.dtype(target)
             results[f"convert {name} {target}"] = run(lambda x, t=target_dtype: lax.convert_element_type(x, t),

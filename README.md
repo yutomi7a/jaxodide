@@ -13,10 +13,10 @@ Early work: the first milestone, the skeleton, is done. Tracing works (`jax.make
 ...), in CPython and in Pyodide 314, where `jaxodide.install()` takes about 4 seconds (the budget is 5), and
 `jax.devices()` gives one host CPU device as on a CPU. Computing is the second milestone, in progress: jitted
 functions run as ONNX models on onnxruntime (onnxruntime-web in Pyodide) and eager operations are computed with
-NumPy, so far for the elementwise primitives (arithmetic, comparisons, conversions, select), data movement
-(reshaping, transposing, concatenating, slicing, padding, dynamic slices) and reductions (sums, products, maxima,
-minima, `all`, `any`, `argmax`, `argmin`). Matrix products (`dot_general`) run on onnxruntime, eager ones too. The
-design is
+NumPy, so far for the elementwise primitives (arithmetic, comparisons, conversions, select, shifts, bit counts,
+bitcasts), data movement (reshaping, transposing, concatenating, slicing, padding, dynamic slices) and reductions
+(sums, products, maxima, minima, `all`, `any`, `argmax`, `argmin`). Matrix products (`dot_general`) run on
+onnxruntime, eager ones too. The design is
 [ADR 0001](docs/decisions/0001-real-jax-with-own-lowering.md).
 
 ## How it works

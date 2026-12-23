@@ -37,7 +37,7 @@ def check_matches_jax(expected: dict, got: dict) -> None:
 
 def test_elementwise_primitives_match_jax(elementwise):
     expected, got = elementwise
-    assert len(expected) == 474
+    assert len(expected) == 596
     check_matches_jax(expected, got)
 
 

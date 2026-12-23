@@ -77,6 +77,7 @@ KERNELS: dict[str, frozenset[np.dtype]] = {
     "Pad": _names(_FLOAT, "int8 int32 int64 uint8 uint32 uint64 bool"),
     "ScatterND": _names(_ALL),  # without a reduction
     "MatMul": _names(_FLOAT, "int32 int64 uint32 uint64"),
+    "BitShift": _names("uint8 uint32 uint64"),
     "ReduceSum": _names(_FLOAT), "ReduceProd": _names(_FLOAT),
     **{op: _names(_FLOAT, "int8 int32 uint8 bool") for op in ("ReduceMax", "ReduceMin")},
     **{op: _names(_FLOAT, "int8 int32 int64 uint8") for op in ("ArgMax", "ArgMin")},
@@ -298,7 +299,7 @@ def _binary(op_type: str, attributes: dict[str, Any] | None = None) -> Rule:
     return lower
 
 
-for _primitive, _op_type in (("add", "Add"), ("sub", "Sub"), ("mul", "Mul")):
+for _primitive, _op_type in (("add", "Add"), ("add_any", "Add"), ("sub", "Sub"), ("mul", "Mul")):
     RULES[_primitive] = _binary(_op_type)
 for _primitive, _op_type in (("exp", "Exp"), ("log", "Log"), ("sin", "Sin"), ("cos", "Cos"), ("tanh", "Tanh"),
                              ("sqrt", "Sqrt"), ("floor", "Floor"), ("ceil", "Ceil"), ("abs", "Abs")):
@@ -466,6 +467,157 @@ RULES["and"] = _logical("And", "BitwiseAnd")
 RULES["or"] = _logical("Or", "BitwiseOr")
 RULES["xor"] = _logical("Xor", "BitwiseXor")
 RULES["not"] = _logical("Not", "BitwiseNot")
+
+
+@rule("square")
+def _square(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    return [graph.compute("Mul", [inputs[0], inputs[0]], _dtype(equation))]
+
+
+@rule("one_minus_square")
+def _one_minus_square(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """(1 + x) * (1 - x), as JAX lowers it."""
+    dtype = _dtype(equation)
+    one = graph.constant(1, dtype)
+    return [graph.compute("Mul", [graph.compute("Add", [one, inputs[0]], dtype),
+                                  graph.compute("Sub", [one, inputs[0]], dtype)], dtype)]
+
+
+# ---------------------------------------------------------------- bits
+
+
+def _unsigned(dtype: np.dtype) -> np.dtype:
+    return _BITS[dtype.itemsize]
+
+
+def _as_unsigned(graph: Graph, value: str, dtype: np.dtype) -> str:
+    """The bits of an integer or float value as the unsigned integer of the same width."""
+    unsigned = _unsigned(dtype)
+    return value if dtype == unsigned else graph.op("BitCast", [value], {"to": onnx_type(unsigned)})
+
+
+def _from_unsigned(graph: Graph, value: str, dtype: np.dtype) -> str:
+    return value if dtype == _unsigned(dtype) else graph.op("BitCast", [value], {"to": onnx_type(dtype)})
+
+
+def _shift(graph: Graph, value: str, amount: str, unsigned: np.dtype, direction: str) -> str:
+    """onnxruntime's BitShift of unsigned integers, for amounts below the width."""
+    return graph.compute("BitShift", [value, amount], unsigned, {"direction": direction})
+
+
+def _shift_by(graph: Graph, value: str, amount: int, unsigned: np.dtype, direction: str) -> str:
+    return _shift(graph, value, graph.constant(amount, unsigned), unsigned, direction)
+
+
+def _shift_rule(kind: str) -> Rule:
+    """XLA's shifts: an amount at or above the width (negative ones too, read as unsigned) shifts every bit out, so
+    shift_left and shift_right_logical give 0 and shift_right_arithmetic gives the sign bit everywhere. The operands
+    are shifted as unsigned integers of their width (onnxruntime's BitShift is defined for those, below the width)."""
+    def lower(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+        dtype = _dtype(equation)
+        unsigned = _unsigned(dtype)
+        width = 8 * dtype.itemsize
+        value, amount = (_as_unsigned(graph, name, dtype) for name in inputs)
+        too_far = graph.compute("GreaterOrEqual", [amount, graph.constant(width, unsigned)], unsigned,
+                                gives_bool=True)
+        if kind == "arithmetic":  # as many sign bits as the amount says, at most all but one
+            amount = graph.move("Where", [graph.constant(width - 1, unsigned), amount], unsigned, [too_far])
+            signed = np.dtype(f"int{width}")
+            negative = graph.compute("Less", [graph.op("BitCast", [value], {"to": onnx_type(signed)}),
+                                              graph.constant(0, signed)], signed, gives_bool=True)
+            inverted = graph.compute("BitwiseNot", [value], unsigned)
+            shifted = graph.move("Where", [graph.compute("BitwiseNot", [_shift(graph, inverted, amount, unsigned,
+                                                                                "RIGHT")], unsigned),
+                                           _shift(graph, value, amount, unsigned, "RIGHT")], unsigned, [negative])
+            return [_from_unsigned(graph, shifted, dtype)]
+        safe_amount = graph.move("Where", [graph.constant(0, unsigned), amount], unsigned, [too_far])
+        shifted = _shift(graph, value, safe_amount, unsigned, "LEFT" if kind == "left" else "RIGHT")
+        return [_from_unsigned(graph, graph.move("Where", [graph.constant(0, unsigned), shifted], unsigned,
+                                                 [too_far]), dtype)]
+    return lower
+
+
+RULES["shift_left"] = _shift_rule("left")
+RULES["shift_right_logical"] = _shift_rule("logical")
+RULES["shift_right_arithmetic"] = _shift_rule("arithmetic")
+
+
+def _population_count(graph: Graph, value: str, unsigned: np.dtype) -> str:
+    """The number of set bits of each unsigned integer, by adding neighbouring groups of bits (2, 4, 8, then all the
+    bytes, by a multiplication whose top byte is their sum)."""
+    width = 8 * unsigned.itemsize
+
+    def pattern(byte: int) -> str:
+        return graph.constant(int.from_bytes(bytes([byte]) * unsigned.itemsize, "little"), unsigned)
+
+    def masked(operand: str, mask: str) -> str:
+        return graph.compute("BitwiseAnd", [operand, mask], unsigned)
+
+    pairs = graph.compute("Sub", [value, masked(_shift_by(graph, value, 1, unsigned, "RIGHT"), pattern(0x55))],
+                          unsigned)
+    nibbles = graph.compute("Add", [masked(pairs, pattern(0x33)),
+                                    masked(_shift_by(graph, pairs, 2, unsigned, "RIGHT"), pattern(0x33))], unsigned)
+    count = masked(graph.compute("Add", [nibbles, _shift_by(graph, nibbles, 4, unsigned, "RIGHT")], unsigned),
+                   pattern(0x0F))
+    if width == 8:
+        return count
+    return _shift_by(graph, graph.compute("Mul", [count, pattern(0x01)], unsigned), width - 8, unsigned, "RIGHT")
+
+
+@rule("population_count")
+def _population_count_rule(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    dtype = _dtype(equation)
+    unsigned = _unsigned(dtype)
+    return [_from_unsigned(graph, _population_count(graph, _as_unsigned(graph, inputs[0], dtype), unsigned), dtype)]
+
+
+@rule("clz")
+def _clz(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """The width less the number of bits of x | x >> 1 | x >> 2 ..., which sets every bit below the highest one."""
+    dtype = _dtype(equation)
+    unsigned = _unsigned(dtype)
+    width = 8 * dtype.itemsize
+    value = _as_unsigned(graph, inputs[0], dtype)
+    step = 1
+    while step < width:
+        value = graph.compute("BitwiseOr", [value, _shift_by(graph, value, step, unsigned, "RIGHT")], unsigned)
+        step *= 2
+    count = graph.compute("Sub", [graph.constant(width, unsigned), _population_count(graph, value, unsigned)],
+                          unsigned)
+    return [_from_unsigned(graph, count, dtype)]
+
+
+@rule("bitcast_convert_type")
+def _bitcast_convert_type(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """The same bits in another dtype. Between widths, a wider element is the narrower ones along a new last axis,
+    the first one the lowest bits (little-endian, as on XLA's CPU backend)."""
+    source, target = _dtype(equation), np.dtype(equation.params["new_dtype"])
+    onnx_type(target)
+    value = inputs[0]
+    if source == target:
+        return [value]
+    if source.itemsize == target.itemsize:
+        return [graph.op("BitCast", [value], {"to": onnx_type(target)})]
+    shape = list(equation.in_avals[0].shape)
+    if source.itemsize > target.itemsize:
+        wide, narrow = _unsigned(source), _unsigned(target)
+        bits = _as_unsigned(graph, value, source)
+        parts = [graph.cast(_shift_by(graph, bits, 8 * narrow.itemsize * index, wide, "RIGHT") if index else bits,
+                            wide, narrow)
+                 for index in range(source.itemsize // target.itemsize)]
+        stacked = graph.op("Concat", [reshape(graph, part, [*shape, 1]) for part in parts], {"axis": len(shape)})
+        return [_from_unsigned(graph, stacked, target)]
+    wide, narrow = _unsigned(target), _unsigned(source)
+    bits = _as_unsigned(graph, value, source)
+    result = None
+    for index in range(shape[-1]):
+        part = graph.cast(reshape(graph, _slice(graph, bits, [0] * (len(shape) - 1) + [index],
+                                                shape[:-1] + [index + 1]), shape[:-1]), narrow, wide)
+        if index:
+            part = _shift_by(graph, part, 8 * narrow.itemsize * index, wide, "LEFT")
+        result = part if result is None else graph.compute("BitwiseOr", [result, part], wide)
+    assert result is not None
+    return [_from_unsigned(graph, result, target)]
 
 
 @rule("is_finite")
