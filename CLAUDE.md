@@ -42,7 +42,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - `tests/cases/` scripts that print results as JSON; `native_from_jaxlib.py` gives jaxlib's own compiled modules in
   place of the WebAssembly build.
 - `tests/target/` the harness of the target set (ADR 0001): `doctests.py` (docstring examples), `pages.py` (tutorial
-  pages), `run.py` (runs them with real JAX or jaxodide and compares; `EXCLUDED` pages), `fetch_docs.sh`.
+  pages), `run.py` (runs them with real JAX or jaxodide and compares; `EXCLUDED` pages, and `PARTLY_EXCLUDED`
+  sections of pages), `fetch_docs.sh`.
 
 ## Principles
 - Do not reimplement JAX. JAX's own code runs unchanged and gives JAX's own jaxprs, results and error messages;

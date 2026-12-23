@@ -64,3 +64,33 @@ def test_doctests_are_those_jax_defines():
     assert "jax.numpy.ndarray.at" in names  # a property of jax.Array
     assert "jax.numpy.linalg.norm" in names
     assert not {"jax.numpy.save", "jax.numpy.finfo", "jax.numpy.dtype"} & names  # NumPy's and ml_dtypes' own
+
+
+def test_a_section_is_left_out_up_to_the_next_heading_of_its_level():
+    text = ("(intro)=\n# Title\n```{code-cell}\na = 1\n```\n(devices)=\n## Devices\n```{code-cell}\nb = 2\n```\n"
+            "### Within\n```{code-cell}\nc = 3\n```\n(next)=\n## Next\n```{code-cell}\nd = 4\n```\n")
+    kept = pages.without_section(text, "devices")
+    assert [cell.source.strip() for cell in pages.cells(kept)] == ["a = 1", "d = 4"]
+    assert "(next)=\n## Next" in kept  # the label of the next section stays with it
+    last = pages.without_section(text, "next")  # the last section runs to the end of the page
+    assert [cell.source.strip() for cell in pages.cells(last)] == ["a = 1", "b = 2", "c = 3"]
+
+
+def test_a_line_is_left_out_and_must_exist():
+    text = "```{code-cell}\nimport jax\njax.config.update('n', 8)  # note\n```\n"
+    assert pages.cells(pages.without_line(text, "jax.config.update('n', 8)  # note"))[0].source == "import jax\n"
+    with pytest.raises(ValueError, match="has no line"):
+        pages.without_line(text, "missing()")
+
+
+def test_callbacks_page_counts_without_its_sharding_section():
+    # ADR 0001, "Target" (decided on 2026-12-23). Needs the pages (fetch_docs.sh).
+    page = run.DOCS / "201" / "callbacks.md"
+    if not page.exists():
+        pytest.skip("the documentation is not fetched (tests/target/fetch_docs.sh)")
+    text = page.read_text()
+    kept = pages._apply_options(text, run.PARTLY_EXCLUDED["201/callbacks.md"].options)
+    sources = "".join(cell.source for cell in pages.cells(kept))
+    assert "jax_num_cpu_devices" not in sources and "shard_map" not in sources
+    assert "custom_jvp" in sources and "io_callback" in sources  # the sections around it stay
+    assert len(pages.cells(text)) - len(pages.cells(kept)) == 2  # the two cells of the sharding section

@@ -64,7 +64,11 @@ sharding, Pallas, export, callbacks or accelerators. The tutorials are in `101` 
 How it is counted (decided on 2026-12-22): the docstring examples of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and
 `jax.scipy`, run as doctests so that the printed output is compared too, and the code cells of the tutorial pages in
 `101`, `201` and `notebooks`, leaving out pages about multiple devices, sharding, Pallas and accelerators. A page counts
-when all its cells run and print what JAX prints, within the documented floating point differences.
+when all its cells run and print what JAX prints, within the documented floating point differences. Decided on
+2026-12-23: a page that is about something else and has a section on sharding counts without that section and without
+what sets up several devices for it. So far this is `201/callbacks.md`: its section "Callbacks and sharding" and the
+line `jax.config.update('jax_num_cpu_devices', 8)` are left out (`PARTLY_EXCLUDED` in `tests/target/run.py`), and its
+callbacks on one device are counted.
 
 What the target implies for the rest of this ADR:
 

@@ -6,7 +6,8 @@ Usage:
 
 The target set is the docstring examples of jax.numpy, jax.lax, jax.random, jax.nn and jax.scipy (`doctests.py`) and
 the code cells of the tutorial pages in docs/101, docs/201 and docs/notebooks (`pages.py`, after `fetch_docs.sh`),
-leaving out the pages about multiple devices, sharding, Pallas and accelerators (`EXCLUDED`). Each page runs in its
+leaving out the pages about multiple devices, sharding, Pallas and accelerators (`EXCLUDED`) and the sections of
+other pages about them (`PARTLY_EXCLUDED`). Each page runs in its
 own process, from a temporary directory, with the packages of the `target` extra that the pages import. With jaxodide, jaxlib's own compiled modules stand in for the WebAssembly
 build, as in tests/test_jaxodide.py.
 
@@ -16,6 +17,7 @@ passes on jaxodide when every cell shows the same as with real JAX, apart from o
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import pathlib
 import re
@@ -38,6 +40,23 @@ EXCLUDED = {
     "notebooks/shard_map.md": "several devices",
     "notebooks/colocated-python.md": "several devices and hosts",
     "notebooks/cute_dsl_jax.md": "GPU kernels",
+}
+
+@dataclasses.dataclass(frozen=True)
+class PartlyExcluded:
+    """What a page counts without, and why; `options` are those of pages.py."""
+
+    reason: str
+    options: list[str]
+
+
+# Pages that count without some sections and lines (ADR 0001, "Target"). The same is left out with real JAX and with
+# jaxodide.
+PARTLY_EXCLUDED = {
+    "201/callbacks.md": PartlyExcluded(
+        "the section on callbacks and sharding, and the setting of eight CPU devices for it",
+        ["--without-section", "jax-201-callbacks-sharding",
+         "--without-line", "jax.config.update('jax_num_cpu_devices', 8)  # simulate 8 devices, for the sharding section"]),
 }
 
 _JAXODIDE = f"""
@@ -74,7 +93,8 @@ def run_side(side: str) -> None:
     results: dict[str, Any] = {"doctests": _run_script(side, HERE / "doctests.py", []), "pages": {}}
     for page in pages():
         print(f"{side}: {page}", file=sys.stderr, flush=True)
-        results["pages"][page] = _run_script(side, HERE / "pages.py", [str(DOCS / page)])
+        options = PARTLY_EXCLUDED[page].options if page in PARTLY_EXCLUDED else []
+        results["pages"][page] = _run_script(side, HERE / "pages.py", [str(DOCS / page), *options])
     RESULTS.mkdir(exist_ok=True)
     (RESULTS / f"{side}.json").write_text(json.dumps(results, indent=1))
 
@@ -113,7 +133,9 @@ def compare() -> dict[str, Any]:
     report: dict[str, Any] = {
         "doctests": {"total": len(jax["doctests"]), "pass with JAX": len(doctests),
                      "pass with jaxodide": len(doctests_passing)},
-        "pages": {"excluded": EXCLUDED, "not runnable with JAX": {}, "pass with jaxodide": [], "fail with jaxodide": {}},
+        "pages": {"excluded": EXCLUDED,
+                  "partly excluded": {page: entry.reason for page, entry in PARTLY_EXCLUDED.items()},
+                  "not runnable with JAX": {}, "pass with jaxodide": [], "fail with jaxodide": {}},
     }
     for page, cells in jax["pages"].items():
         problem = page_problem(cells)

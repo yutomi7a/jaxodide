@@ -1,6 +1,10 @@
 """Run the code cells of a tutorial page (MyST markdown) and print what each cell shows, as JSON (last line of stdout).
 
-Usage: python pages.py <page.md>
+Usage: python pages.py <page.md> [--without-section LABEL] ... [--without-line LINE] ...
+
+`--without-section` leaves out the section that starts at a MyST label (`(LABEL)=` before a heading), up to the next
+heading of the same or a higher level; `--without-line` leaves out a line of code, written exactly as in the page
+(run.py's `PARTLY_EXCLUDED`).
 
 The cells run in order in one namespace, as in the notebook that the documentation build executes. What a cell shows
 is what it prints, then the `repr` of its last line if that is an expression whose value is not None (and the line
@@ -53,6 +57,32 @@ def cells(text: str) -> list[Cell]:
         tags = [tag.strip() for tag in options.get("tags", "").strip("[]").split(",") if tag.strip()]
         found.append(Cell(source, tags))
     return found
+
+
+def without_section(text: str, label: str) -> str:
+    """The page without the section that starts at the MyST label `(label)=`."""
+    lines = text.splitlines(keepends=True)
+    start = next(index for index, line in enumerate(lines) if line.strip() == f"({label})=")
+    heading = next(index for index in range(start + 1, len(lines)) if lines[index].startswith("#"))
+    level = len(lines[heading]) - len(lines[heading].lstrip("#"))
+    end = len(lines)
+    for index in range(heading + 1, len(lines)):
+        line = lines[index]
+        if line.startswith("#") and len(line) - len(line.lstrip("#")) <= level:
+            end = index
+            # A label belongs to the heading after it.
+            while end - 1 > heading and (lines[end - 1].strip() == "" or lines[end - 1].strip().endswith(")=")):
+                end -= 1
+            break
+    return "".join(lines[:start] + lines[end:])
+
+
+def without_line(text: str, line: str) -> str:
+    """The page without the lines that are `line` (apart from surrounding white space)."""
+    kept = [page_line for page_line in text.splitlines(keepends=True) if page_line.strip() != line.strip()]
+    if len(kept) == len(text.splitlines()):
+        raise ValueError(f"the page has no line {line!r}")
+    return "".join(kept)
 
 
 def _without_magics(source: str) -> str:
@@ -108,6 +138,17 @@ def run_page(text: str) -> list[dict[str, Any]]:
     return results
 
 
+def _apply_options(text: str, options: list[str]) -> str:
+    for flag, value in zip(options[::2], options[1::2], strict=True):
+        if flag == "--without-section":
+            text = without_section(text, value)
+        elif flag == "--without-line":
+            text = without_line(text, value)
+        else:
+            raise ValueError(f"unknown option {flag}")
+    return text
+
+
 if __name__ == "__main__":
     with open(sys.argv[1], encoding="utf-8") as page:
-        print(json.dumps(run_page(page.read())))
+        print(json.dumps(run_page(_apply_options(page.read(), sys.argv[2:]))))
