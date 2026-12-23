@@ -61,7 +61,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   rather than changing behaviour.
 
 ## Workflow for changes
-- One issue per commit. Each commit carries its own tests and leaves the full test suite green.
+- One issue per commit. Each commit carries its own tests and leaves the CPython tests and the type check
+  ("Testing changes") green.
 - Commit identity: author and committer are both `yutomi7a <39802664+yutomi7a@users.noreply.github.com>`.
   Do not rely on the machine's git config; commit with
   `git -c user.name=yutomi7a -c user.email=39802664+yutomi7a@users.noreply.github.com commit`.
@@ -70,6 +71,8 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   (with a concrete number or example) and how it is fixed. End with a `Co-Authored-By: Claude` trailer.
 - Code comments, docstrings, error messages and docs are English only.
 - Bump the version only for a release, and only when the user asks for one. A push does not need a new version number.
+- A fix to `_onnx.py` or `_runtime.py` (copied from jaxort) that applies to jaxort too is committed in both
+  projects, and each commit message names the other's commit (ADR 0001, "Sharing with jaxort").
 - Do not push. Stop after committing and report the diff summary and test results.
 - Never force-push or rewrite published history.
 
@@ -88,9 +91,9 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
 - Measure memory (RSS) in a fresh process: after other tests, memory the allocator keeps counts as growth.
   Compare speeds by alternating the variants, at least 5 runs each, and report the median and the range.
 - CPython: `uv run --extra test pytest -q tests/test_jaxodide.py tests/test_target.py tests/test_runtime.py
-  tests/test_lowering.py tests/test_compute.py`, which runs each script in `tests/cases/` on real JAX and on jaxodide in
-  subprocesses and compares the results (`tests/compare.py`: computed values by their bytes, with only the differences
-  ADR 0001 documents), and tests the harness and the ONNX runtime.
+  tests/test_lowering.py tests/test_compute.py` (about 10 minutes), which runs each script in `tests/cases/` on real
+  JAX and on jaxodide in subprocesses and compares the results (`tests/compare.py`: computed values by their bytes,
+  with only the differences ADR 0001 documents), and tests the harness and the ONNX runtime.
   Type check: `uv run --extra test --with ty==1.5.0 ty check`.
 - jaxlib-wasm: once `bash native/setup_toolchain.sh`, then `bash native/build.sh` after any change in `native/`, and
   the smoke test `(cd native/test && npm install && node smoke.mjs)`. `bash native/build_ml_dtypes.sh` builds the
