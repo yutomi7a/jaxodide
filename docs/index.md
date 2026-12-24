@@ -41,7 +41,7 @@ print(jax.grad(rms)(jnp.array([3.0, 4.0])))
 
 Work in progress ([details](user_guide/status.md)). Tracing works; computing (milestone 2 of
 [decision 0001](decisions/0001-real-jax-with-own-lowering.md)) covers the elementwise, data movement and reduction
-primitives, `gather` and `dot_general` so far. Of JAX's own documentation examples that run on JAX, 232 of 480
+primitives, `gather` and `dot_general` so far. Of JAX's own documentation examples that run on JAX, 236 of 480
 docstring examples and 1 of 17 tutorial pages give the same output on jaxodide (2026-12-24).
 
 Start with [Getting started](user_guide/getting_started.md); results differ from XLA's only as

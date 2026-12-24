@@ -14,8 +14,8 @@ As of 2026-12-24:
   bitwise operations, shifts, `population_count`, `clz`, `select_n`, `convert_element_type` and
   `bitcast_convert_type`.
 - **Data movement**: `broadcast_in_dim`, `reshape`, `squeeze`, `transpose`, `concatenate`, `slice`, `rev`, `split`,
-  `pad`, `iota`, `dynamic_slice`, `dynamic_update_slice` and `gather` (`x[indices]`, `jnp.take`, in each of
-  JAX's modes).
+  `unstack`, `pad`, `iota`, `dynamic_slice`, `dynamic_update_slice` and `gather` (`x[indices]`, `jnp.take`, in each
+  of JAX's modes).
 - **Reductions**: sums, products, maxima and minima, `all`, `any`, `argmax` and `argmin`.
 - **Contractions**: `dot_general` (`jnp.dot`, `matmul`, `einsum`).
 
@@ -25,7 +25,7 @@ In every dtype JAX has, except complex: float16, bfloat16, float32, float64, the
 64 bits, and bool; with `jax_enable_x64` too.
 
 The [target set](../reference/target.md) measures progress: of the docstring examples
-of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 232 of 480 pass on jaxodide; of
+of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 236 of 480 pass on jaxodide; of
 JAX's tutorial pages, 1 of 17 (`101/pytrees.md`).
 
 ## What does not compute yet

@@ -7,14 +7,14 @@ docstring examples of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.sc
 cells of JAX's tutorial pages in `101`, `201` and `notebooks`. An example counts when it passes on JAX; it passes on
 jaxodide when it prints the same there.
 
-Results of 2026-12-24: **232 of 480** doctests and **1 of 17** pages pass on jaxodide.
+Results of 2026-12-24: **236 of 480** doctests and **1 of 17** pages pass on jaxodide.
 
 ## Doctests by module
 
 | Module | Pass on JAX | Pass on jaxodide |
 |---|---:|---:|
-| `jax.numpy` | 314 | 166 |
-| `jax.lax` | 39 | 21 |
+| `jax.numpy` | 314 | 169 |
+| `jax.lax` | 39 | 22 |
 | `jax.scipy.linalg` | 37 | 9 |
 | `jax.numpy.linalg` | 29 | 12 |
 | `jax.nn` | 19 | 17 |
@@ -68,7 +68,7 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 | `notebooks/Common_Gotchas_in_JAX.md` | cell 5: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive scan to ONNX yet |
 | `notebooks/Custom_derivative_rules_for_Python_code.md` | cell 1: onnxruntime.capi.onnxruntime_pybind11_state.Fail: [ONNXRuntimeError] : 1 : FAIL : Exception during initialization: /onnxruntime_src/onnxruntime/core/f |
 | `notebooks/Writing_custom_interpreters_in_Jax.md` | cell 1: TypeError: Cannot interpret 'key<fry>' as a data type |
-| `notebooks/autodiff_cookbook.md` | cell 3: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive unstack to ONNX yet |
+| `notebooks/autodiff_cookbook.md` | cell 3: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive iota_2x32_shape to ONNX yet |
 | `notebooks/autodiff_remat.md` | cell 1: prints something else |
 | `notebooks/thinking_in_jax.md` | cell 8: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive scatter to ONNX yet |
 | `notebooks/vmapped_log_probs.md` | cell 4: prints something else |

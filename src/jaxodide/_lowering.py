@@ -811,6 +811,20 @@ def _split(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     return outputs
 
 
+@rule("unstack")
+def _unstack(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """Each index along `axis`, sliced out without that axis, as JAX lowers unstack."""
+    shape = equation.in_avals[0].shape
+    axis = equation.params["axis"]
+    outputs = []
+    for index, out_aval in enumerate(equation.out_avals):
+        starts = [0] * len(shape)
+        limits = list(shape)
+        starts[axis], limits[axis] = index, index + 1
+        outputs.append(reshape(graph, _slice(graph, inputs[0], starts, limits), out_aval.shape))
+    return outputs
+
+
 @rule("pad")
 def _pad(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     """XLA's pad: `interior` padding values between neighbours, then `low` and `high` ones at the ends, where negative

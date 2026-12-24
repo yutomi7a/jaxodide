@@ -305,6 +305,11 @@ def _split(operand: np.ndarray, *, sizes: tuple[int, ...], axis: int) -> list[np
     return np.split(operand, np.cumsum(sizes)[:-1], axis=axis)
 
 
+@rule("unstack")
+def _unstack(operand: np.ndarray, *, axis: int) -> list[np.ndarray]:
+    return list(np.moveaxis(operand, axis, 0))
+
+
 @rule("pad")
 def _pad(operand: np.ndarray, padding_value: np.ndarray, *,
          padding_config: tuple[tuple[int, int, int], ...]) -> np.ndarray:

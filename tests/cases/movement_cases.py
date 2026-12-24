@@ -82,6 +82,8 @@ def cases(dtype_names: list[str]) -> dict:
         add(f"reversed index {name}", run(lambda x: x[:, ::-1], cube))
         add(f"rev {name}", run(lambda x: lax.rev(x, (0, 2)), cube))
         add(f"split {name}", run(lambda x: lax.split(x, (1, 0, 3), 2), cube))
+        add(f"unstack {name}", run(lambda x: lax.unstack(x, 1), cube))
+        add(f"unstack empty {name}", run(lambda x: lax.unstack(x, 1), empty))
         add(f"pad {name}", run(lambda x, v: lax.pad(x, v, [(1, 2, 0), (0, 0, 1), (-1, 1, 2)]), cube, pad_value))
         add(f"pad crop {name}", run(lambda x, v: lax.pad(x, v, [(-1, 0, 0), (-1, -1, 0), (0, -3, 0)]), cube,
                                     pad_value))
