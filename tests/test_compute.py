@@ -9,9 +9,10 @@ from compare import contraction_differences, differences, ulps
 from test_jaxodide import _run
 
 # The most ulp each transcendental primitive is off on the edge values of tests/cases/elementwise_cases.py (measured
-# on 2026-12-23: 1 ulp in float32 and up to 4 in float64, cos), jitted with onnxruntime 1.31.1's implementations and
-# eager with NumPy's, against XLA's. Every other primitive must be exact.
-TRANSCENDENTAL_ULPS = {"exp": 1, "log": 1, "sin": 2, "cos": 4, "tanh": 2, "pow": 1}
+# on 2026-12-23: 1 ulp in float32 and up to 4 in float64, cos; erf on 2026-12-24, 3 ulp in float32 on its sweep),
+# jitted with onnxruntime 1.31.1's implementations and eager with NumPy's (erf: onnxruntime's), against XLA's. Every
+# other primitive must be exact.
+TRANSCENDENTAL_ULPS = {"exp": 1, "log": 1, "sin": 2, "cos": 4, "tanh": 2, "pow": 1, "erf": 3}
 
 
 def max_ulps(case: str) -> int:
@@ -37,7 +38,7 @@ def check_matches_jax(expected: dict, got: dict) -> None:
 
 def test_elementwise_primitives_match_jax(elementwise):
     expected, got = elementwise
-    assert len(expected) == 596
+    assert len(expected) == 602
     check_matches_jax(expected, got)
 
 

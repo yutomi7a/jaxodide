@@ -78,6 +78,11 @@ def cases(dtype_names: list[str]) -> dict:
                 results[f"{primitive} {name}"] = run(function, values)
             results[f"pow {name}"] = run(lax.pow, left, right)
             results[f"round {name}"] = run(lax.round, values)
+            if name != "float64":  # onnxruntime has no float64 Erf
+                results[f"erf {name}"] = run(lax.erf, values)
+                # Where erf is neither about x * 2 / sqrt(pi) nor about 1.
+                sweep = jax.device_put(np.linspace(-4.5, 4.5, 1801).astype(host.dtype))
+                results[f"erf sweep {name}"] = run(lax.erf, sweep)
             results[f"round_even {name}"] = run(lambda x: lax.round(x, lax.RoundingMethod.TO_NEAREST_EVEN), values)
         else:
             for primitive, function in LOGICAL.items():

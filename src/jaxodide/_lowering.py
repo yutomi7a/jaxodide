@@ -12,8 +12,8 @@ a wider dtype that gives the same result and cast back (`Graph.compute`), as XLA
 bfloat16 and float16 arithmetic in float32; data movement goes through the unsigned integers of the same width.
 
 Results differ from XLA's where onnxruntime computes differently: subnormals are kept where XLA's CPU backend flushes
-them to zero, transcendental functions (exp, log, sin, tanh ...) may differ by a few ulp, and float sums (reductions,
-dot_general) by their order of summation; float16 and bfloat16 are summed in float32 (scatter-add too).
+them to zero, transcendental functions (exp, log, sin, tanh, erf ...) may differ by a few ulp, and float sums
+(reductions, dot_general) by their order of summation; float16 and bfloat16 are summed in float32 (scatter-add too).
 """
 from __future__ import annotations
 
@@ -307,6 +307,8 @@ for _primitive, _op_type in (("add", "Add"), ("add_any", "Add"), ("sub", "Sub"),
 for _primitive, _op_type in (("exp", "Exp"), ("log", "Log"), ("sin", "Sin"), ("cos", "Cos"), ("tanh", "Tanh"),
                              ("sqrt", "Sqrt"), ("floor", "Floor"), ("ceil", "Ceil"), ("abs", "Abs")):
     RULES[_primitive] = _unary(_op_type)
+# onnxruntime's Erf has no float64 kernel, so float64 raises LoweringError; bfloat16 is computed in float32.
+RULES["erf"] = _unary("Erf")
 
 
 @rule("neg")
