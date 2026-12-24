@@ -4,8 +4,8 @@ line of stdout).
 Run with real JAX, or after `jaxodide.install()`: tests/test_compute.py compares the bytes, which must be equal (data
 movement keeps the bits of -0.0 and NaN). The cases include empty arrays, start indices that XLA clamps (negative
 and too large), negative and interior padding, gathers and scatters in each of JAX's modes, with batching
-dimensions, repeated indices and indices of several dtypes, and sorts with ties. Scatter-add is arithmetic, but on
-values that 16-bit floats hold exactly.
+dimensions, repeated indices and indices of several dtypes, and sorts and top k with ties. Scatter-add is arithmetic,
+but on values that 16-bit floats hold exactly.
 """
 import json
 
@@ -142,6 +142,14 @@ def cases(dtype_names: list[str]) -> dict:
         add(f"argsort {name}", run(jnp.argsort, keys))
         add(f"sort empty {name}", run(lambda x: lax.sort(x, dimension=0), empty))
         add(f"sort empty rows {name}", run(lambda x: lax.sort(x, dimension=1), empty))
+        # top_k orders floats in totalOrder: -0.0 below +0.0, -NaN lowest.
+        add(f"top_k {name}", run(lambda x: lax.top_k(x, 5), keys))
+        add(f"top_k all {name}", run(lambda x: lax.top_k(x, 12), keys))
+        add(f"top_k unstable {name}", run(lambda x: lax.top_k(x, 12, is_stable=False), keys))
+        add(f"top_k rows {name}", run(lambda x: lax.top_k(x.reshape(3, 4), 3), keys))
+        add(f"top_k axis 0 {name}", run(lambda x: lax.top_k(x.reshape(4, 3), 2, axis=0), keys))
+        add(f"top_k none {name}", run(lambda x: lax.top_k(x, 0), keys))
+        add(f"top_k empty {name}", run(lambda x: lax.top_k(x, 2, axis=1), empty))
     return results
 
 
@@ -193,6 +201,13 @@ def gather_cases() -> dict:
                                jax.device_put(np.arange(12, dtype=np.float32)[::-1].copy())),
         "sort batched": run(jax.vmap(lambda x, y: lax.sort((x, y), num_keys=1)), jax.device_put(
             sort_values("float32").reshape(3, 4)), jax.device_put(np.arange(12, dtype=np.int32).reshape(3, 4))),
+        "top_k many ties": run(lambda x: lax.top_k(x, 50_000), jax.device_put(
+            np.arange(100_000, dtype=np.float32) * 7 % 10)),
+        "top_k NaN payloads": run(lambda x: lax.top_k(x, 7), jax.device_put(np.array(
+            [0x7FC00000, 0x7FC00001, 0x7F800001, 0xFFC00000, 0xFFC00005, 0x7F800000, 0x7FC00001], np.uint32)
+            .view(np.float32))),
+        "top_k batched": run(jax.vmap(lambda x: lax.top_k(x, 2)), jax.device_put(sort_values("float32")
+                                                                                  .reshape(3, 4))),
         "scatter add int32 wraps": run(lambda x: x.at[jnp.array([0, 0], np.int32)].add(
             jnp.array([2**31 - 1, 5], np.int32)), jax.device_put(np.array([2**31 - 1], np.int32))),
     })

@@ -1328,10 +1328,18 @@ RULES["argmax"] = _arg_max_or_min("ArgMax")
 RULES["argmin"] = _arg_max_or_min("ArgMin")
 
 
-def _sort_keys(graph: Graph, operand: str, dtype: np.dtype) -> str:
+def _sort_keys(graph: Graph, operand: str, dtype: np.dtype, total_order: bool = False) -> str:
     """Integers in the order of JAX's sort comparator, in a dtype TopK has a kernel for: floats in IEEE 754's
     totalOrder, but with -0.0 equal to +0.0 and every NaN equal and above +inf (JAX's `_canonicalize_float_for_sort`),
-    uint64 with its top bit flipped (it orders as int64), other integers and bool as their values."""
+    uint64 with its top bit flipped (it orders as int64), other integers and bool as their values.
+
+    With `total_order`, floats are in totalOrder itself, as XLA's top_k orders them: -NaN < -inf < ... < -0.0 < +0.0
+    < ... < +inf < +NaN, NaNs by their payloads."""
+    if _is_float(dtype) and total_order:
+        bits = np.dtype(f"int{8 * dtype.itemsize}")
+        key_dtype = _KEY_DTYPES[dtype.itemsize]
+        signed = graph.cast(graph.op("BitCast", [operand], {"to": onnx_type(bits)}), bits, key_dtype)
+        return _flip_negative(graph, signed, key_dtype, int(np.iinfo(bits.name).max))
     if _is_float(dtype):
         keys = _float_keys(graph, operand, dtype, maximum=True)
         key_dtype = _KEY_DTYPES[dtype.itemsize]
@@ -1372,6 +1380,26 @@ def _sort(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     assert order is not None
     return [graph.move("GatherElements", [operand], np.dtype(aval.dtype), [order], attributes, data_last=False)
             for operand, aval in zip(inputs, equation.in_avals, strict=True)]
+
+
+@rule("top_k")
+def _top_k(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """The `k` largest values along `axis`, largest first, and their indices (int32), as XLA's CPU backend gives them:
+    floats in IEEE 754's totalOrder (`_sort_keys`), equal values by their index. TopK keeps equal keys in their
+    order, which is the stable order; it is also given when `is_stable` is false, where XLA's CPU backend orders
+    equal values differently in longer arrays."""
+    dtype = _dtype(equation)
+    values_aval, indices_aval = equation.out_avals
+    if 0 in values_aval.shape:
+        return [_filled(graph, np.zeros((), dtype), dtype, values_aval.shape),
+                _filled(graph, 0, np.dtype(np.int32), indices_aval.shape)]
+    axis = equation.params["axis"]
+    keys = _sort_keys(graph, inputs[0], dtype, total_order=True)
+    indices = graph.name()
+    graph.nodes.append(("TopK", [keys, graph.constant([equation.params["k"]], np.int64)], [graph.name(), indices],
+                        {"axis": axis, "largest": 1, "sorted": 1}))
+    values = graph.move("GatherElements", [inputs[0]], dtype, [indices], {"axis": axis}, data_last=False)
+    return [values, graph.cast(indices, np.dtype(np.int64), np.dtype(np.int32))]
 
 
 @rule("copy", "copy_p")

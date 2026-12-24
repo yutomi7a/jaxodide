@@ -61,10 +61,12 @@ jaxodide.
 
 ## Unstable sorts are stable
 
-`lax.sort(..., is_stable=False)` (`jnp.sort` and `jnp.argsort` with `stable=False`) lets equal keys come out in any
-order. jaxodide keeps them in their order, as a stable sort does; XLA's CPU backend does too in short arrays but not
-in longer ones: `jnp.argsort` of 25 alternating zeros and ones, with `stable=False`, starts `[0, 24, 4, 6, ...]` on
-XLA and `[0, 2, 4, 6, ...]` on jaxodide. The tests compare unstable sorts of 12 elements only.
+`lax.sort(..., is_stable=False)` (`jnp.sort` and `jnp.argsort` with `stable=False`) and
+`lax.top_k(..., is_stable=False)` let equal keys come out in any order. jaxodide keeps them in their order, as a
+stable sort does; XLA's CPU backend does too in short arrays but not in longer ones: `jnp.argsort` of 25 alternating
+zeros and ones, with `stable=False`, starts `[0, 24, 4, 6, ...]` on XLA and `[0, 2, 4, 6, ...]` on jaxodide, and the
+indices `lax.top_k` gives for 24 of them start `[23, 1, 21, ...]` on XLA and `[1, 3, 5, ...]` on jaxodide. The tests
+compare unstable sorts of 12 elements only.
 
 ## NaN signs and payloads
 
