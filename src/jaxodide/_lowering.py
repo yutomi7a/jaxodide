@@ -259,8 +259,10 @@ def decomposition(function: Callable[..., Any], graph: Graph, equation: Equation
     `mlir.lower_fun`, so that jaxodide follows JAX's own algorithm."""
     import jax  # noqa: PLC0415  (jax is imported once jaxodide is installed)
 
-    shapes = [jax.ShapeDtypeStruct(aval.shape, aval.dtype, weak_type=aval.weak_type) for aval in equation.in_avals]
-    closed_jaxpr = jax.make_jaxpr(lambda *args: function(*args, **params))(*shapes)
+    # The avals come from a jaxpr, and may be float64 with x64 off (as in JAX's lgamma): they are kept.
+    with _jax_internals.get("explicit_x64_dtypes")("allow"):
+        shapes = [jax.ShapeDtypeStruct(aval.shape, aval.dtype, weak_type=aval.weak_type) for aval in equation.in_avals]
+        closed_jaxpr = jax.make_jaxpr(lambda *args: function(*args, **params))(*shapes)
     outputs = lower_jaxpr(graph, closed_jaxpr, inputs)
     return outputs
 
@@ -483,7 +485,11 @@ def _fused_multiply_add(graph: Graph, a: str, b: str, c: str) -> str:
 def _fma(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     """`a * b + c` rounded once, as XLA's CPU backend computes fma, and fmuladd in float32 (`_fused_multiply_add`).
     fmuladd in float16 and bfloat16 is a float32 fma rounded to the dtype, as JAX lowers it for the CPU; XLA's CPU
-    backend rejects fma in those. float64 is not done yet: it needs an exact product in float64 itself."""
+    backend rejects fma in those.
+
+    float64 fmuladd is a multiply and an add, each rounded, which fmuladd allows (JAX lowers it so for TPUs); XLA's
+    CPU backend fuses them, so the results may differ in the last bit, or more where the add cancels the product.
+    float64 fma is not done yet: rounding once needs an exact product in float64 itself."""
     dtype = _dtype(equation)
     float32 = np.dtype(np.float32)
     if dtype == float32:
@@ -491,7 +497,26 @@ def _fma(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     if equation.primitive == "fmuladd" and dtype.itemsize == 2:
         widened = [graph.cast(value, dtype, float32) for value in inputs]
         return [graph.cast(_fused_multiply_add(graph, *widened), float32, dtype)]
+    if equation.primitive == "fmuladd" and dtype == np.float64:
+        return [graph.op("Add", [graph.op("Mul", inputs[:2]), inputs[2]])]
     raise LoweringError(f"jaxodide cannot lower {equation.primitive} of {dtype} to ONNX yet")
+
+
+@rule("lgamma")
+def _lgamma(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """JAX's own algorithm (`lgamma_impl`), as JAX lowers lgamma for the CPU without jaxlib's custom call, which gives
+    the same bits: float32 computed in float64, float16 and bfloat16 in float32 and rounded to the dtype."""
+    import jax  # noqa: PLC0415  (jax is imported once jaxodide is installed)
+
+    lgamma_impl = _jax_internals.get("lgamma_impl")
+    dtype = _dtype(equation)
+
+    def function(value: Any) -> Any:
+        if dtype in (np.float32, np.float64):
+            return lgamma_impl(value, use_f64_for_f32=True)
+        widened = jax.lax.convert_element_type(value, np.float32)
+        return jax.lax.convert_element_type(lgamma_impl(widened, use_f64_for_f32=True), dtype)
+    return decomposition(function, graph, equation, inputs)
 
 
 @rule("polynomial")

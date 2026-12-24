@@ -37,6 +37,7 @@ jaxodide's tests (float16 to float64), the largest differences from XLA are:
 | `sin`, `tanh` | 2 |
 | `erf` | 3 (5 on 2 million random float32 values, none subnormal) |
 | `cos` | 4 |
+| `lgamma` | 0 (1 in float64) |
 
 Every other elementwise primitive gives XLA's bits exactly, jitted and eager. Jitted results come from onnxruntime
 and eager ones from NumPy, so for these functions eager and jitted results may also differ from each other by a few
@@ -44,6 +45,18 @@ ulp, as they may in JAX itself. NumPy has no `erf`, so eager `erf` is computed w
 
 Since XLA flushes subnormal inputs to zero too, `erf` of a subnormal can differ by more than a few ulp:
 `lax.erf` of float32 `1e-38` is 0 on XLA and `1.128e-38`, a normal number, on jaxodide.
+
+`lgamma` is JAX's own algorithm, which XLA's CPU backend runs as jaxlib's code with the same results; in float32,
+float16 and bfloat16 it gives XLA's bits on the tests' values and on 700,000 random float32 values.
+
+## float64 multiply-add is not fused
+
+`lax.fmuladd` computes `a * b + c` either rounded once (a fused multiply-add) or as a multiply and an add, each
+rounded: JAX leaves the choice to the backend. XLA's CPU backend fuses them; jaxodide fuses them in float32, float16
+and bfloat16, giving XLA's bits, but not in float64, where `fmuladd` (and so `lax.polynomial` and float64 `lgamma`)
+can differ in the last bits, or more where the add cancels the product: `lax.fmuladd(0.1, 10.0, -1.0)` in float64
+is `5.551115123125783e-17` on XLA and `0.0` on jaxodide. `lax.fma`, which must round once, raises
+`NotImplementedError` in float64.
 
 ## Sums depend on the order of addition
 

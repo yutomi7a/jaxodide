@@ -101,18 +101,21 @@ def cases(dtype_names: list[str]) -> dict:
         for primitive, function in BINARY.items():
             results[f"{primitive} {name}"] = run(function, left, right)
         reversed_values = jax.device_put(host[::-1].copy())
-        if name != "float64":  # float64 fma is not done yet
-            # Horner's rule: fmuladd for floats, mul and add for integers (which wrap).
-            results[f"polynomial {name}"] = run(lambda x: lax.polynomial(x, [3, -1, 2, 7] if host.dtype.kind == "i"
-                                                                            else [3, 1, 2, 7]), values)
-            results[f"polynomial array coefficients {name}"] = run(
-                lambda x, y: lax.polynomial(x, [y, x, y]), values, reversed_values)
-        if is_float(name) and name != "float64":
+        # Horner's rule: fmuladd for floats, mul and add for integers (which wrap).
+        results[f"polynomial {name}"] = run(lambda x: lax.polynomial(x, [3, -1, 2, 7] if host.dtype.kind == "i"
+                                                                        else [3, 1, 2, 7]), values)
+        results[f"polynomial array coefficients {name}"] = run(
+            lambda x, y: lax.polynomial(x, [y, x, y]), values, reversed_values)
+        if is_float(name):
             grid = [jax.device_put(array.copy()) for array in np.broadcast_arrays(
                 host[:, None, None], host[None, :, None], host[None, None, :])]
             results[f"fmuladd {name}"] = run(lax.fmuladd, *grid)
-            if name == "float32":  # XLA's CPU backend has no fma of float16 or bfloat16
+            if name == "float32":  # XLA's CPU backend has no fma of float16 or bfloat16; float64 is not done yet
                 results[f"fma {name}"] = run(lax.fma, *grid)
+            results[f"lgamma {name}"] = run(lax.lgamma, values)
+            # Around the zeros at 1 and 2 and the poles at 0, -1, -2 ..., with x = n + 1/2 among them.
+            sweep = jax.device_put(np.linspace(-6, 6, 1201).astype(host.dtype))
+            results[f"lgamma sweep {name}"] = run(lax.lgamma, sweep)
         # Every operand between every pair of bounds, NaN and both zeros included, and bounds the wrong way round.
         grid = (jax.device_put(array.copy()) for array in np.broadcast_arrays(
             host[:, None, None], host[None, :, None], host[None, None, :]))

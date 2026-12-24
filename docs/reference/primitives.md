@@ -8,7 +8,7 @@ that is lowered but has no NumPy rule runs as a one-primitive ONNX model when ap
 NumPy is slow at it in Pyodide). Calls (`jit`, the custom derivative calls) are inlined into the model of the function
 that makes them.
 
-jaxodide lowers 80 of the 236 primitives in its scope.
+jaxodide lowers 81 of the 236 primitives in its scope.
 
 ## lax
 
@@ -175,7 +175,7 @@ jaxodide lowers 80 of the 236 primitives in its scope.
 
 ## Special functions
 
-1 of 13 lowered.
+2 of 13 lowered.
 
 | Primitive | jit | eager |
 |---|:-:|:-:|
@@ -188,7 +188,7 @@ jaxodide lowers 80 of the 236 primitives in its scope.
 | `igamma` |  |  |
 | `igamma_grad_a` |  |  |
 | `igammac` |  |  |
-| `lgamma` |  |  |
+| `lgamma` | yes |  |
 | `polygamma` |  |  |
 | `regularized_incomplete_beta` |  |  |
 | `zeta` |  |  |

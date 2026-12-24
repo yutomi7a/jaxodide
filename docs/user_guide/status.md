@@ -10,11 +10,11 @@ being built is the computing: each primitive of JAX's jaxprs needs a lowering to
 As of 2026-12-24:
 
 - **Elementwise**: arithmetic (`add`, `sub`, `mul`, `div`, `rem`, `pow`, `integer_pow`, `max`, `min`, `clamp`, `neg`,
-  `abs`, `sign`, `square`), `exp`, `log`, `sin`, `cos`, `tanh`, `erf` (not yet in float64), `sqrt`, `floor`, `ceil`,
-  `round`, comparisons, logical and bitwise operations, shifts, `population_count`, `clz`, `select_n`,
+  `abs`, `sign`, `square`), `exp`, `log`, `sin`, `cos`, `tanh`, `erf` (not yet in float64), `lgamma`, `sqrt`, `floor`,
+  `ceil`, `round`, comparisons, logical and bitwise operations, shifts, `population_count`, `clz`, `select_n`,
   `convert_element_type` and `bitcast_convert_type`.
-- **Multiply-add**: `fma` and `fmuladd`, rounded once as on XLA, and `polynomial` (`lax.polynomial`) of up to 8
-  coefficients (JAX evaluates more with `scan`); not yet in float64.
+- **Multiply-add**: `fma` and `fmuladd`, rounded once as on XLA (float64 `fmuladd` as a multiply and an add, float64
+  `fma` not yet), and `polynomial` (`lax.polynomial`) of up to 8 coefficients (JAX evaluates more with `scan`).
 - **Data movement**: `broadcast_in_dim`, `reshape`, `squeeze`, `transpose`, `concatenate`, `slice`, `rev`, `split`,
   `unstack`, `pad`, `iota`, `dynamic_slice`, `dynamic_update_slice`, `gather` (`x[indices]`, `jnp.take`) and
   `scatter` (`x.at[...].set()`), in each of JAX's modes.
@@ -29,7 +29,7 @@ In every dtype JAX has, except complex: float16, bfloat16, float32, float64, the
 64 bits, and bool; with `jax_enable_x64` too.
 
 The [target set](../reference/target.md) measures progress: of the docstring examples
-of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 270 of 480 pass on jaxodide; of
+of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 274 of 480 pass on jaxodide; of
 JAX's tutorial pages, 1 of 17 (`101/pytrees.md`).
 
 ## What does not compute yet
@@ -57,8 +57,8 @@ The main gaps, roughly in the order they will be filled:
 
 - **Random numbers**: `jax.random.key` and `PRNGKey` work; functions that take keys (`split`, `uniform`, `normal`
   ...) do not yet.
-- **More elementwise functions**: float64 `erf`, `fma` and `fmuladd`, `erf_inv`, `atan2`, `log1p`, `expm1`, `tan`, the
-  inverse trigonometric and hyperbolic functions, `lgamma` and the like.
+- **More elementwise functions**: float64 `erf` and `fma`, `erf_inv`, `atan2`, `log1p`, `expm1`, `tan`, the inverse
+  trigonometric and hyperbolic functions, `digamma` and the like.
 - **Scans**: `cumsum` and the other cumulative reductions.
 - **More indexed updates**: `x.at[...].multiply()`, `.min()`, `.max()` and `lax.scatter_apply` (`scatter-mul`,
   `scatter-min`, `scatter-max`, and `scatter` with an update function).

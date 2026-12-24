@@ -13,10 +13,16 @@ from test_jaxodide import _run
 # jitted with onnxruntime 1.31.1's implementations and eager with NumPy's (erf: onnxruntime's), against XLA's. Every
 # other primitive must be exact.
 TRANSCENDENTAL_ULPS = {"exp": 1, "log": 1, "sin": 2, "cos": 4, "tanh": 2, "pow": 1, "erf": 3}
+# In float64 only (measured on 2026-12-24): fmuladd is a multiply and an add, each rounded, where XLA fuses them
+# (2 ulp on the edge values), and lgamma, JAX's own algorithm, evaluates its polynomials with it (1 ulp on its sweep);
+# in float32 and narrower both are exact.
+FLOAT64_ULPS = {"fmuladd": 2, "lgamma": 1}
 
 
 def max_ulps(case: str) -> int:
     primitive = case.removeprefix("x64 ").split()[0]
+    if case.startswith("x64 ") and primitive in FLOAT64_ULPS:
+        return FLOAT64_ULPS[primitive]
     return TRANSCENDENTAL_ULPS.get(primitive, 0)
 
 
@@ -38,7 +44,7 @@ def check_matches_jax(expected: dict, got: dict) -> None:
 
 def test_elementwise_primitives_match_jax(elementwise):
     expected, got = elementwise
-    assert len(expected) == 655
+    assert len(expected) == 666
     check_matches_jax(expected, got)
 
 

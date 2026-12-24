@@ -34,6 +34,9 @@ INTERNALS: dict[str, Internal] = {
                             "NamedSharding's constructor checks its partition spec with it, as jaxlib's does"),
     "enable_x64": Internal("jax._src.config", "enable_x64", "option",
                            "batched_device_put narrows 64-bit values unless it is on, as jaxlib's does"),
+    "explicit_x64_dtypes": Internal("jax._src.config", "explicit_x64_dtypes", "option",
+                                    "decompositions are traced with it set to allow, so that the float64 values of a "
+                                    "jaxpr (lgamma's, with x64 off) stay float64, as JAX's own lgamma sets it"),
     "pjit_call_impl_python": Internal("jax._src.pjit", "_pjit_call_impl_python", "function",
                                       "every jitted computation ends there, to be lowered to StableHLO and compiled; "
                                       "jaxodide replaces it with its own lowering to ONNX"),
@@ -60,6 +63,9 @@ INTERNALS: dict[str, Internal] = {
     "polynomial_lower": Internal("jax._src.lax.lax", "polynomial_lower", "function",
                                  "JAX lowers polynomial to it (mlir.lower_fun): Horner's rule with fmuladd for floats, "
                                  "a scan for more than 8 coefficients"),
+    "lgamma_impl": Internal("jax._src.lax.lgamma", "lgamma_impl", "function",
+                            "JAX's lgamma algorithm; jaxlib's cpu_lgamma_ffi gives the same bits as it gives with "
+                            "use_f64_for_f32=True, JAX's fallback lowering for the CPU"),
 }
 
 
