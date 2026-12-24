@@ -3,8 +3,9 @@ line of stdout).
 
 Run with real JAX, or after `jaxodide.install()`: tests/test_compute.py compares the bytes, which must be equal (data
 movement keeps the bits of -0.0 and NaN). The cases include empty arrays, start indices that XLA clamps (negative
-and too large), negative and interior padding, and gathers and scatters in each of JAX's modes, with batching dimensions, repeated
-indices and indices of several dtypes. Scatter-add is arithmetic, but on values that 16-bit floats hold exactly.
+and too large), negative and interior padding, gathers and scatters in each of JAX's modes, with batching
+dimensions, repeated indices and indices of several dtypes, and sorts with ties. Scatter-add is arithmetic, but on
+values that 16-bit floats hold exactly.
 """
 import json
 
@@ -32,6 +33,20 @@ def values(name: str, shape: tuple[int, ...]) -> np.ndarray:
     if dtype.kind in "fV" and count > 2:
         result[1], result[2] = -0.0, np.nan
     return result.reshape(shape)
+
+
+def sort_values(name: str) -> np.ndarray:
+    """12 values with ties: both zeros and NaNs of both signs among the floats, the extremes among the integers (for
+    uint64, on both sides of 2**63)."""
+    dtype = dtype_of(name)
+    if dtype == np.bool_:
+        return np.array([1, 0, 1, 1, 0, 0, 1, 0, 0, 1, 1, 0], bool)
+    if dtype.kind in "fV":
+        return np.array([3, -0.0, np.nan, -np.inf, 0.0, -np.nan, 1, np.inf, -2, 3, 0.0, 1.5], np.float32).astype(dtype)
+    info = np.iinfo(dtype)
+    if info.min == 0:
+        return np.array([3, 0, info.max, 1, info.max // 2 + 1, info.max // 2, 3, 2, 0, info.max, 7, 1], dtype)
+    return np.array([3, 0, info.min, -1, info.max, 3, -2, 1, 0, info.min, 7, -1], dtype)
 
 
 def encode(value: object) -> object:
@@ -116,6 +131,17 @@ def cases(dtype_names: list[str]) -> dict:
                 run(lambda x, i, u, m=mode: x.at[:, :, i].set(u, mode=m), cube, rows, window_updates))
         add(f"scatter batched {name}", run(jax.vmap(lambda x, i, u: x.at[i].set(u)), cube,
                                            jax.device_put(np.array([[2, 0], [7, 1]], np.int32)), updates[:2, :2]))
+        # Equal keys keep their order: -0.0 and +0.0, and NaNs of either sign, are equal.
+        keys = jax.device_put(sort_values(name))
+        add(f"sort {name}", run(lambda x: lax.sort(x), keys))
+        add(f"sort unstable {name}", run(lambda x: lax.sort(x, is_stable=False), keys))
+        add(f"sort dimension 0 {name}", run(lambda x: lax.sort(x.reshape(4, 3), dimension=0), keys))
+        add(f"sort dimension 1 {name}", run(lambda x: lax.sort(x.reshape(4, 3), dimension=1), keys))
+        add(f"sort pair {name}", run(lambda x: lax.sort((x, x[::-1]), num_keys=1), keys))
+        add(f"sort two keys {name}", run(lambda x: lax.sort((x, x[::-1], jnp.arange(12)), num_keys=2), keys))
+        add(f"argsort {name}", run(jnp.argsort, keys))
+        add(f"sort empty {name}", run(lambda x: lax.sort(x, dimension=0), empty))
+        add(f"sort empty rows {name}", run(lambda x: lax.sort(x, dimension=1), empty))
     return results
 
 
@@ -160,6 +186,13 @@ def gather_cases() -> dict:
                                  jax.device_put(np.zeros(2, np.float32))),
         "scatter set many repeats": run(lambda x: x.at[jnp.full(100_000, 1, np.int32)].set(
             jnp.arange(100_000, dtype=np.float32)), jax.device_put(np.zeros(3, np.float32))),
+        # Long enough that an unstable sort would reorder the ties.
+        "sort many ties": run(lambda x: lax.sort((x, jnp.arange(100_000)), num_keys=1),
+                              jax.device_put(np.arange(100_000, dtype=np.float32) * 7 % 10)),
+        "sort three keys": run(lambda x: lax.sort((x % 2, x % 3, x, -x), num_keys=3),
+                               jax.device_put(np.arange(12, dtype=np.float32)[::-1].copy())),
+        "sort batched": run(jax.vmap(lambda x, y: lax.sort((x, y), num_keys=1)), jax.device_put(
+            sort_values("float32").reshape(3, 4)), jax.device_put(np.arange(12, dtype=np.int32).reshape(3, 4))),
         "scatter add int32 wraps": run(lambda x: x.at[jnp.array([0, 0], np.int32)].add(
             jnp.array([2**31 - 1, 5], np.int32)), jax.device_put(np.array([2**31 - 1], np.int32))),
     })

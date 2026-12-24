@@ -77,7 +77,8 @@ KERNELS: dict[str, frozenset[np.dtype]] = {
     "Pad": _names(_FLOAT, "int8 int32 int64 uint8 uint32 uint64 bool"),
     "ScatterND": _names(_ALL),  # without a reduction
     "ScatterND add": _names(_FLOAT.replace(" float16", ""), _SIGNED, _UNSIGNED, "bool"),  # reduction="add"; it wraps
-    "GatherND": _names(_ALL),
+    "GatherND": _names(_ALL), "GatherElements": _names(_ALL),
+    "TopK": _names(_FLOAT, _SIGNED, "uint8"),  # with sorted=1; equal values keep their order
     "MatMul": _names(_FLOAT, "int32 int64 uint32 uint64"),
     "BitShift": _names("uint8 uint32 uint64"),
     "ReduceSum": _names(_FLOAT), "ReduceProd": _names(_FLOAT),
@@ -1325,6 +1326,52 @@ def _arg_max_or_min(op_type: str) -> Rule:
 
 RULES["argmax"] = _arg_max_or_min("ArgMax")
 RULES["argmin"] = _arg_max_or_min("ArgMin")
+
+
+def _sort_keys(graph: Graph, operand: str, dtype: np.dtype) -> str:
+    """Integers in the order of JAX's sort comparator, in a dtype TopK has a kernel for: floats in IEEE 754's
+    totalOrder, but with -0.0 equal to +0.0 and every NaN equal and above +inf (JAX's `_canonicalize_float_for_sort`),
+    uint64 with its top bit flipped (it orders as int64), other integers and bool as their values."""
+    if _is_float(dtype):
+        keys = _float_keys(graph, operand, dtype, maximum=True)
+        key_dtype = _KEY_DTYPES[dtype.itemsize]
+        negative_zero = graph.op("Equal", [keys, graph.constant(-1, key_dtype)])
+        return graph.op("Where", [negative_zero, graph.constant(0, key_dtype), keys])
+    if dtype == np.uint64:
+        int64 = np.dtype(np.int64)
+        return graph.op("BitwiseXor", [graph.op("BitCast", [operand], {"to": onnx_type(int64)}),
+                                       graph.constant(np.iinfo(np.int64).min, int64)])
+    return graph.cast(operand, dtype, kernel_dtype("TopK", dtype))
+
+
+@rule("sort")
+def _sort(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """XLA's sort with JAX's comparator: every operand in the order of the first `num_keys`, compared
+    lexicographically (`_sort_keys`), along `dimension`.
+
+    TopK of every element, smallest first, keeps equal keys in their order; sorting by one key at a time, from the
+    last key to the first, gives the lexicographic order, and GatherElements the operands in it. The sort is stable
+    when `is_stable` is false too, which is one of the orders XLA allows; XLA's CPU backend then orders equal keys
+    differently in longer arrays.
+    """
+    dimension, num_keys = equation.params["dimension"], equation.params["num_keys"]
+    shape = equation.in_avals[0].shape
+    if 0 in shape or shape[dimension] == 1:
+        return list(inputs)
+    count = graph.constant([shape[dimension]], np.int64)
+    attributes = {"axis": dimension}
+    order: str | None = None
+    for operand, aval in reversed(list(zip(inputs[:num_keys], equation.in_avals[:num_keys], strict=True))):
+        keys = _sort_keys(graph, operand, np.dtype(aval.dtype))
+        if order is not None:
+            keys = graph.op("GatherElements", [keys, order], attributes)
+        indices = graph.name()
+        graph.nodes.append(("TopK", [keys, count], [graph.name(), indices],
+                            {"axis": dimension, "largest": 0, "sorted": 1}))
+        order = indices if order is None else graph.op("GatherElements", [order, indices], attributes)
+    assert order is not None
+    return [graph.move("GatherElements", [operand], np.dtype(aval.dtype), [order], attributes, data_last=False)
+            for operand, aval in zip(inputs, equation.in_avals, strict=True)]
 
 
 @rule("copy", "copy_p")

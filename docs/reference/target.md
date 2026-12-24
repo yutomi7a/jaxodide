@@ -7,13 +7,13 @@ docstring examples of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.sc
 cells of JAX's tutorial pages in `101`, `201` and `notebooks`. An example counts when it passes on JAX; it passes on
 jaxodide when it prints the same there.
 
-Results of 2026-12-24: **250 of 480** doctests and **1 of 17** pages pass on jaxodide.
+Results of 2026-12-24: **261 of 480** doctests and **1 of 17** pages pass on jaxodide.
 
 ## Doctests by module
 
 | Module | Pass on JAX | Pass on jaxodide |
 |---|---:|---:|
-| `jax.numpy` | 314 | 179 |
+| `jax.numpy` | 314 | 190 |
 | `jax.lax` | 39 | 24 |
 | `jax.scipy.linalg` | 37 | 11 |
 | `jax.numpy.linalg` | 29 | 12 |
@@ -35,9 +35,9 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 
 | Primitive | Doctests |
 |---|---:|
-| `sort` | 13 |
+| `cumsum` | 9 |
+| `clamp` | 7 |
 | `svd` | 7 |
-| `cumsum` | 5 |
 | `cholesky` | 4 |
 | `lgamma` | 4 |
 | `top_k` | 3 |

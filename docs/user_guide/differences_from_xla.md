@@ -59,6 +59,13 @@ The order of addition also shows in long computations: after 100 steps of traini
 JAX's [pytrees tutorial](https://docs.jax.dev/en/latest/101/pytrees.html) is 0.40110114 on JAX and 0.4011011 on
 jaxodide.
 
+## Unstable sorts are stable
+
+`lax.sort(..., is_stable=False)` (`jnp.sort` and `jnp.argsort` with `stable=False`) lets equal keys come out in any
+order. jaxodide keeps them in their order, as a stable sort does; XLA's CPU backend does too in short arrays but not
+in longer ones: `jnp.argsort` of 25 alternating zeros and ones, with `stable=False`, starts `[0, 24, 4, 6, ...]` on
+XLA and `[0, 2, 4, 6, ...]` on jaxodide. The tests compare unstable sorts of 12 elements only.
+
 ## NaN signs and payloads
 
 StableHLO does not specify the sign or the payload of a NaN that an operation produces, and they may differ from

@@ -62,6 +62,12 @@ def nodes_for(op_type: str, element_type: int) -> tuple[list, list, int, int]:
         initializers.append(("indices", np.array([[1, 2], [0, 0]], np.int64)))
         nodes = [("GatherND", ["x", "indices"], ["z"], {})]
         rank = 1
+    elif op_type == "GatherElements":
+        initializers.append(("indices", np.array([[2, 0, 1], [1, 1, 0]], np.int64)))
+        nodes = [("GatherElements", ["x", "indices"], ["z"], {"axis": 1})]
+    elif op_type == "TopK":
+        initializers.append(("count", np.array([3], np.int64)))
+        nodes = [("TopK", ["x", "count"], ["z", "indices"], {"axis": 1, "largest": 0, "sorted": 1})]
     elif op_type in REDUCTIONS:  # over every axis
         nodes = [(op_type, ["x"], ["z"], {"keepdims": 0})]
         rank = 0
