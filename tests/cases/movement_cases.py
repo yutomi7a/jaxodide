@@ -3,8 +3,8 @@ line of stdout).
 
 Run with real JAX, or after `jaxodide.install()`: tests/test_compute.py compares the bytes, which must be equal (data
 movement keeps the bits of -0.0 and NaN). The cases include empty arrays, start indices that XLA clamps (negative
-and too large), negative and interior padding, and gathers in each of JAX's modes, with batching dimensions and
-indices of several dtypes.
+and too large), negative and interior padding, and gathers and scatters in each of JAX's modes, with batching dimensions, repeated
+indices and indices of several dtypes. Scatter-add is arithmetic, but on values that 16-bit floats hold exactly.
 """
 import json
 
@@ -104,6 +104,18 @@ def cases(dtype_names: list[str]) -> dict:
             add(f"gather {mode} {name}", run(lambda x, i, m=mode: x.at[:, :, i].get(mode=m), cube, rows))
         add(f"gather batched {name}",
             run(jax.vmap(lambda x, i: x[i]), cube, jax.device_put(np.array([[2, 0], [7, 1]], np.int32))))
+        # Rows 1 and -1 are the same row: the last update wins (set), or both are added (add).
+        updates = jax.device_put(values(name, (5, 3, 4))[::-1].copy())
+        add(f"scatter set {name}", run(lambda x, i, u: x.at[i].set(u), cube, rows, updates))
+        if name != "bool":  # JAX's scatter-add rejects bool
+            add(f"scatter add {name}", run(lambda x, i, u: x.at[i].add(u), cube, rows, updates))
+        # Along axis 2, rows 1 and -3 are the same index, with different updates.
+        window_updates = jax.device_put(values(name, (2, 3, 5))[..., ::-1].copy())
+        for mode in ("clip", "fill", "promise_in_bounds"):
+            add(f"scatter {mode} {name}",
+                run(lambda x, i, u, m=mode: x.at[:, :, i].set(u, mode=m), cube, rows, window_updates))
+        add(f"scatter batched {name}", run(jax.vmap(lambda x, i, u: x.at[i].set(u)), cube,
+                                           jax.device_put(np.array([[2, 0], [7, 1]], np.int32)), updates[:2, :2]))
     return results
 
 
@@ -127,6 +139,30 @@ def gather_cases() -> dict:
         index = jax.device_put(np.array([2, 0, 200], index_dtype) if index_dtype.startswith("u")
                                else np.array([2, -1, 100], index_dtype))
         results[f"gather {index_dtype} indices"] = run(lambda x, i: x[:, i], matrix, index)
+        results[f"scatter {index_dtype} indices"] = run(lambda x, i: x.at[:, i].set(-1.0), matrix, index)
+    scatter_numbers = lax.ScatterDimensionNumbers
+    window = scatter_numbers(update_window_dims=(1,), inserted_window_dims=(), scatter_dims_to_operand_dims=(0,))
+    vector = jax.device_put(np.zeros(5, np.float32))
+    for mode in (lax.GatherScatterMode.FILL_OR_DROP, lax.GatherScatterMode.PROMISE_IN_BOUNDS,
+                 lax.GatherScatterMode.CLIP):
+        # Windows of 2 from 3, 4 (which does not fit), -1 and 7.
+        results[f"scatter window {mode.name}"] = run(lambda x, i, m=mode: lax.scatter_add(
+            x, i, jnp.array([[1.0, 2.0]] * 4), window, mode=m), vector,
+            jax.device_put(np.array([[3], [4], [-1], [7]], np.int32)))
+    results.update({
+        "scatter no updates": run(lambda x: x.at[jnp.zeros((0,), np.int32)].set(1.0), matrix),
+        "scatter scalar operand": run(lambda x: lax.scatter(
+            x, jnp.zeros((2, 0), np.int32), jnp.array([1.0, 2.0], np.float32),
+            scatter_numbers(update_window_dims=(), inserted_window_dims=(), scatter_dims_to_operand_dims=())),
+            jax.device_put(np.float32(3.5))),
+        # In order, 1e8 + 1 rounds to 1e8, and the sum is 0.
+        "scatter add order": run(lambda x: x.at[jnp.zeros(3, np.int32)].add(jnp.array([1e8, 1.0, -1e8])),
+                                 jax.device_put(np.zeros(2, np.float32))),
+        "scatter set many repeats": run(lambda x: x.at[jnp.full(100_000, 1, np.int32)].set(
+            jnp.arange(100_000, dtype=np.float32)), jax.device_put(np.zeros(3, np.float32))),
+        "scatter add int32 wraps": run(lambda x: x.at[jnp.array([0, 0], np.int32)].add(
+            jnp.array([2**31 - 1, 5], np.int32)), jax.device_put(np.array([2**31 - 1], np.int32))),
+    })
     return results
 
 
@@ -138,6 +174,12 @@ def gather_x64_cases() -> dict:
         "x64 gather int64 indices": run(lambda x, i: x[i], matrix, jax.device_put(np.array([2, -1, 9], np.int64))),
         "x64 gather huge uint64 indices": run(lambda x, i: lax.gather(
             x, i, numbers, (1, 1), mode=lax.GatherScatterMode.CLIP), matrix, huge),
+        "x64 scatter int64 indices": run(lambda x, i: x.at[i].add(1.5), matrix,
+                                         jax.device_put(np.array([2, -1, 9], np.int64))),
+        **{f"x64 scatter huge uint64 indices {mode.name}": run(lambda x, i, m=mode: lax.scatter(
+            x, i, jnp.array([7.0, 8.0, 9.0]), lax.ScatterDimensionNumbers(
+                update_window_dims=(), inserted_window_dims=(0, 1), scatter_dims_to_operand_dims=(0, 1)), mode=m),
+            matrix, huge) for mode in (lax.GatherScatterMode.FILL_OR_DROP, lax.GatherScatterMode.CLIP)},
     }
 
 

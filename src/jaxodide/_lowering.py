@@ -13,7 +13,7 @@ bfloat16 and float16 arithmetic in float32; data movement goes through the unsig
 
 Results differ from XLA's where onnxruntime computes differently: subnormals are kept where XLA's CPU backend flushes
 them to zero, transcendental functions (exp, log, sin, tanh ...) may differ by a few ulp, and float sums (reductions,
-dot_general) by their order of summation; float16 and bfloat16 are summed in float32.
+dot_general) by their order of summation; float16 and bfloat16 are summed in float32 (scatter-add too).
 """
 from __future__ import annotations
 
@@ -76,6 +76,7 @@ KERNELS: dict[str, frozenset[np.dtype]] = {
     "Transpose": _names(_ALL), "Concat": _names(_ALL), "Slice": _names(_ALL),
     "Pad": _names(_FLOAT, "int8 int32 int64 uint8 uint32 uint64 bool"),
     "ScatterND": _names(_ALL),  # without a reduction
+    "ScatterND add": _names(_FLOAT.replace(" float16", ""), _SIGNED, _UNSIGNED, "bool"),  # reduction="add"; it wraps
     "GatherND": _names(_ALL),
     "MatMul": _names(_FLOAT, "int32 int64 uint32 uint64"),
     "BitShift": _names("uint8 uint32 uint64"),
@@ -973,6 +974,118 @@ def _gather(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     if tuple(offset_shape) != out_shape:  # no start indices nor batching dimensions: the same slice for each
         full = graph.op("Expand", [full, shape_constant(graph, [*out_shape, rank])])
     return [graph.move("GatherND", [operand], dtype, [full], data_last=False)]
+
+
+def _scatter(reduction: str | None) -> Rule:
+    """XLA's scatter (`reduction` None: replace; "add": scatter-add), as one ScatterND into the flattened operand.
+
+    Each update window starts at the start indices of its batch (the last dimension of `indices`, on the operand
+    dimensions of `scatter_dims_to_operand_dims`); each element of a window gets its linear position in the operand,
+    the sum of the window's start, its offset within the window (along `update_window_dims`) and, on the operand's
+    batching dimensions, its index along the matching dimension of `indices`. CLIP clamps the start indices into
+    [0, dimension - window size], as JAX does (`_clamp_scatter_indices`); otherwise XLA's CPU backend skips a whole
+    window that does not fit, for PROMISE_IN_BOUNDS as for FILL_OR_DROP, so such windows are sent to one more element
+    after the operand, which is then removed. The updates are applied batch by batch, as XLA's CPU backend applies
+    them, so that with repeated indices the last one wins (replace) and sums are taken in XLA's order (add).
+    """
+
+    def lower(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+        import jax  # noqa: PLC0415  (jax is imported once jaxodide is installed)
+
+        params = equation.params
+        if params.get("update_jaxpr") is not None and reduction is None:
+            raise LoweringError("jaxodide cannot lower scatter with an update function (lax.scatter_apply) yet")
+        dtype = _dtype(equation)
+        numbers = params["dimension_numbers"]
+        operand, indices, updates = inputs
+        operand_shape = tuple(equation.in_avals[0].shape)
+        index_aval = equation.in_avals[1]
+        update_shape = tuple(equation.in_avals[2].shape)
+        size = int(np.prod(operand_shape, dtype=np.int64))
+        if size == 0 or 0 in update_shape:
+            return [operand]
+        rank = len(operand_shape)
+        strides = [int(np.prod(operand_shape[dimension + 1:], dtype=np.int64)) for dimension in range(rank)]
+        window_dims = list(numbers.update_window_dims)
+        windowed = [dimension for dimension in range(rank) if dimension not in numbers.inserted_window_dims
+                    and dimension not in numbers.operand_batching_dims]
+        window_sizes = [1] * rank
+        for operand_dimension, update_dimension in zip(windowed, window_dims, strict=True):
+            window_sizes[operand_dimension] = update_shape[update_dimension]
+        scatter_dims = [dimension for dimension in range(len(update_shape)) if dimension not in window_dims]
+        batch_shape = tuple(index_aval.shape[:-1])
+        window_shape = [update_shape[dimension] for dimension in window_dims]
+        # The updates batch by batch: their batch dimensions (those of `indices`), then the window's.
+        order = scatter_dims + window_dims
+        if order != sorted(order):
+            updates = graph.op("Transpose", [updates], {"perm": order})
+
+        # The linear position of each window's start, with the shape of the batch and a last dimension of 1.
+        start_map = list(numbers.scatter_dims_to_operand_dims)
+        clip = params["mode"] == jax.lax.GatherScatterMode.CLIP
+        position: str | None = None
+        fits: str | None = None
+        if start_map:
+            highest = [operand_shape[dimension] - window_sizes[dimension] for dimension in start_map]
+            index_dtype = np.dtype(index_aval.dtype)
+            starts = indices
+            if clip and index_dtype == np.uint64:  # those above int64's range, in their own dtype first
+                starts = graph.compute("Min", [starts, graph.constant(highest, np.uint64)], index_dtype)
+            # uint64 indices above int64's range become negative, and so do not fit either.
+            starts = graph.cast(starts, index_dtype, np.dtype(np.int64))
+            highest_name = shape_constant(graph, highest)
+            if clip:
+                starts = graph.op("Min", [graph.op("Max", [starts, graph.constant(0, np.int64)]), highest_name])
+            else:
+                inside = graph.op("And", [graph.op("GreaterOrEqual", [starts, graph.constant(0, np.int64)]),
+                                          graph.op("LessOrEqual", [starts, highest_name])])
+                fits = graph.op("ReduceMin", [inside, shape_constant(graph, [-1])], {"keepdims": 1})
+            start_strides = np.array([strides[dimension] for dimension in start_map], np.int64).reshape(-1, 1)
+            position = graph.op("MatMul", [starts, graph.constant(start_strides, np.int64)])
+        if numbers.operand_batching_dims:
+            batching = np.zeros((*batch_shape, 1), np.int64)
+            for operand_dimension, index_dimension in zip(numbers.operand_batching_dims,
+                                                          numbers.scatter_indices_batching_dims, strict=True):
+                placed = [1] * (len(batch_shape) + 1)
+                placed[index_dimension] = batch_shape[index_dimension]
+                along = np.arange(batch_shape[index_dimension]).reshape(placed)
+                batching = batching + along * strides[operand_dimension]
+            batching_name = graph.constant(batching, np.int64)
+            position = batching_name if position is None else graph.op("Add", [position, batching_name])
+        # Plus each element's offset within its window.
+        offsets = np.zeros((*[1] * len(batch_shape), *window_shape, 1), np.int64)
+        for index, operand_dimension in enumerate(windowed):
+            placed = [1] * offsets.ndim
+            placed[len(batch_shape) + index] = window_shape[index]
+            offsets = offsets + np.arange(window_shape[index]).reshape(placed) * strides[operand_dimension]
+        linear = graph.constant(offsets, np.int64)
+        widened = [*batch_shape, *[1] * len(window_shape), 1]
+        if position is not None:
+            linear = graph.op("Add", [reshape(graph, position, widened), linear])
+        full_shape = [*batch_shape, *window_shape, 1]
+        if position is None and batch_shape:
+            linear = graph.op("Expand", [linear, shape_constant(graph, full_shape)])
+        flat = reshape(graph, operand, [size])
+        if fits is not None:
+            linear = graph.op("Where", [reshape(graph, fits, widened), linear, graph.constant(size, np.int64)])
+            flat = graph.op("Concat", [flat, graph.constant(np.zeros(1, dtype), dtype)], {"axis": 0})
+
+        if reduction is None:
+            result = graph.move("ScatterND", [flat, updates], dtype, build=lambda moved: [moved[0], linear, moved[1]])
+        else:
+            compute_dtype = kernel_dtype(f"ScatterND {reduction}", dtype)
+            result = graph.cast(graph.op("ScatterND", [graph.cast(flat, dtype, compute_dtype), linear,
+                                                       graph.cast(updates, dtype, compute_dtype)],
+                                         {"reduction": reduction}), compute_dtype, dtype)
+        if fits is not None:
+            result = _slice(graph, result, [0], [size])
+        return [reshape(graph, result, operand_shape)]
+
+    return lower
+
+
+RULES["scatter"] = _scatter(None)
+RULES["scatter-add"] = _scatter("add")
 
 
 # ---------------------------------------------------------------- contractions

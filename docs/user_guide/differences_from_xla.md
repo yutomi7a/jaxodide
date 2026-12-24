@@ -52,7 +52,8 @@ float32) times epsilon times that sum. Integer results are exact and wrap around
 **float16 and bfloat16 sums are computed in float32.** XLA's CPU backend adds them in their own precision, which
 loses more: 4096 times float16 `0.1` is 408.2 on XLA and 409.5 on jaxodide (409.6 exactly). `jnp.sum` and
 `jnp.mean` convert 16-bit floats to float32 themselves, so this shows only in `lax.reduce_sum` and in sums JAX's
-transformations make, such as the gradients of 16-bit computations.
+transformations make, such as the gradients of 16-bit computations. The same holds for `x.at[...].add()` (scatter-add)
+where indices repeat: float16 `2048` plus `1` twice is 2048 on XLA and 2050 on jaxodide.
 
 The order of addition also shows in long computations: after 100 steps of training, the loss of the network in
 JAX's [pytrees tutorial](https://docs.jax.dev/en/latest/101/pytrees.html) is 0.40110114 on JAX and 0.4011011 on

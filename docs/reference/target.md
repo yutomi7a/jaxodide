@@ -7,15 +7,15 @@ docstring examples of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.sc
 cells of JAX's tutorial pages in `101`, `201` and `notebooks`. An example counts when it passes on JAX; it passes on
 jaxodide when it prints the same there.
 
-Results of 2026-12-24: **236 of 480** doctests and **1 of 17** pages pass on jaxodide.
+Results of 2026-12-24: **250 of 480** doctests and **1 of 17** pages pass on jaxodide.
 
 ## Doctests by module
 
 | Module | Pass on JAX | Pass on jaxodide |
 |---|---:|---:|
-| `jax.numpy` | 314 | 169 |
-| `jax.lax` | 39 | 22 |
-| `jax.scipy.linalg` | 37 | 9 |
+| `jax.numpy` | 314 | 179 |
+| `jax.lax` | 39 | 24 |
+| `jax.scipy.linalg` | 37 | 11 |
 | `jax.numpy.linalg` | 29 | 12 |
 | `jax.nn` | 19 | 17 |
 | `jax.numpy.fft` | 14 | 2 |
@@ -37,8 +37,7 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 |---|---:|
 | `sort` | 13 |
 | `svd` | 7 |
-| `cumsum` | 4 |
-| `scatter` | 4 |
+| `cumsum` | 5 |
 | `cholesky` | 4 |
 | `lgamma` | 4 |
 | `top_k` | 3 |
@@ -50,13 +49,14 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 | `lu` | 3 |
 | `atan2` | 2 |
 | `cumprod` | 2 |
+| `exp2` | 2 |
 
 ## Tutorial pages
 
 | Page | On jaxodide |
 |---|---|
-| `101/arrays.md` | cell 7: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive scatter to ONNX yet |
-| `101/convolutions.md` | cell 0: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive scatter to ONNX yet |
+| `101/arrays.md` | cell 8: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive scatter-max to ONNX yet |
+| `101/convolutions.md` | cell 2: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive conv_general_dilated to ONNX yet |
 | `101/pytrees.md` | passes |
 | `101/random.md` | cell 4: TypeError: Cannot interpret 'key<fry>' as a data type |
 | `101/state.md` | cell 6: NotImplementedError: jaxodide cannot run jitted functions with mutable arrays (jax.new_ref) yet |
@@ -70,7 +70,7 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 | `notebooks/Writing_custom_interpreters_in_Jax.md` | cell 1: TypeError: Cannot interpret 'key<fry>' as a data type |
 | `notebooks/autodiff_cookbook.md` | cell 3: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive iota_2x32_shape to ONNX yet |
 | `notebooks/autodiff_remat.md` | cell 1: prints something else |
-| `notebooks/thinking_in_jax.md` | cell 8: jaxodide._lowering.LoweringError: jaxodide cannot lower the primitive scatter to ONNX yet |
+| `notebooks/thinking_in_jax.md` | cell 15: prints something else |
 | `notebooks/vmapped_log_probs.md` | cell 4: prints something else |
 
 Left out of the set (several devices, accelerators):

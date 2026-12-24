@@ -55,6 +55,9 @@ def nodes_for(op_type: str, element_type: int) -> tuple[list, list, int, int]:
     elif op_type == "ScatterND":
         initializers.append(("indices", np.array([[1], [0]], np.int64)))
         nodes = [("ScatterND", ["x", "indices", "y"], ["z"], {})]
+    elif op_type == "ScatterND add":
+        initializers.append(("indices", np.array([[1], [1]], np.int64)))
+        nodes = [("ScatterND", ["x", "indices", "y"], ["z"], {"reduction": "add"})]
     elif op_type == "GatherND":
         initializers.append(("indices", np.array([[1, 2], [0, 0]], np.int64)))
         nodes = [("GatherND", ["x", "indices"], ["z"], {})]
