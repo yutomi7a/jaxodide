@@ -112,6 +112,15 @@ def cases(dtype_names: list[str]) -> dict:
             results[f"fmuladd {name}"] = run(lax.fmuladd, *grid)
             if name == "float32":  # XLA's CPU backend has no fma of float16 or bfloat16; float64 is not done yet
                 results[f"fma {name}"] = run(lax.fma, *grid)
+            results[f"log1p {name}"] = run(lax.log1p, values)
+            # Near -1, around 0 where 1 + x rounds, and up to 1.
+            near_zero = np.geomspace(1e-8, 1e-2, 200)
+            sweep = jax.device_put(np.concatenate([np.linspace(-0.999, 1, 1000), near_zero, -near_zero])
+                                   .astype(host.dtype))
+            results[f"log1p sweep {name}"] = run(lax.log1p, sweep)
+            results[f"logistic {name}"] = run(lax.logistic, values)
+            results[f"logistic sweep {name}"] = run(lax.logistic, jax.device_put(np.linspace(-40, 40, 1601)
+                                                                                 .astype(host.dtype)))
             results[f"lgamma {name}"] = run(lax.lgamma, values)
             # Around the zeros at 1 and 2 and the poles at 0, -1, -2 ..., with x = n + 1/2 among them.
             sweep = jax.device_put(np.linspace(-6, 6, 1201).astype(host.dtype))

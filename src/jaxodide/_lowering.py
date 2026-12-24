@@ -502,6 +502,30 @@ def _fma(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     raise LoweringError(f"jaxodide cannot lower {equation.primitive} of {dtype} to ONNX yet")
 
 
+@rule("log1p")
+def _log1p(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """log(1 + x), accurate for small x where 1 + x rounds: with u = 1 + x, log(u) * (x / (u - 1)) corrects for that
+    rounding (Goldberg, 1991), and is x itself where u is 1. ONNX has no log1p; XLA's CPU backend has its own, so
+    the results may differ by a few ulp. float16 and bfloat16 are computed in float32."""
+    dtype = _dtype(equation)
+    compute_dtype = np.dtype(np.float32) if dtype.itemsize == 2 else dtype
+    value = graph.cast(inputs[0], dtype, compute_dtype)
+    one = graph.constant(1, compute_dtype)
+    shifted = graph.op("Add", [value, one])
+    ratio = graph.op("Div", [value, graph.op("Sub", [shifted, one])])
+    corrected = graph.op("Mul", [graph.op("Log", [shifted]), ratio])
+    # Where u is 1 the ratio is 0 / 0, and where x is +inf it is inf / inf; log1p is x in both.
+    exact = graph.op("Or", [graph.op("Equal", [shifted, one]), graph.op("IsInf", [value], {"detect_negative": 0})])
+    result = graph.move("Where", [value, corrected], compute_dtype, [exact])
+    return [graph.cast(result, compute_dtype, dtype)]
+
+
+@rule("logistic")
+def _logistic(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """As JAX lowers it for the CPU (`logistic_impl`): 1 / (1 + exp(-x)), so it differs from XLA only by exp."""
+    return decomposition(_jax_internals.get("logistic_impl"), graph, equation, inputs, **equation.params)
+
+
 @rule("lgamma")
 def _lgamma(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     """JAX's own algorithm (`lgamma_impl`), as JAX lowers lgamma for the CPU without jaxlib's custom call, which gives

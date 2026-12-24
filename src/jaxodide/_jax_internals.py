@@ -63,6 +63,9 @@ INTERNALS: dict[str, Internal] = {
     "polynomial_lower": Internal("jax._src.lax.lax", "polynomial_lower", "function",
                                  "JAX lowers polynomial to it (mlir.lower_fun): Horner's rule with fmuladd for floats, "
                                  "a scan for more than 8 coefficients"),
+    "logistic_impl": Internal("jax._src.lax.lax", "logistic_impl", "function",
+                              "JAX lowers logistic to it (mlir.lower_fun) on the CPU: 1 / (1 + exp(-x)), or in "
+                              "float16 a form that keeps exp from overflowing"),
     "lgamma_impl": Internal("jax._src.lax.lgamma", "lgamma_impl", "function",
                             "JAX's lgamma algorithm; jaxlib's cpu_lgamma_ffi gives the same bits as it gives with "
                             "use_f64_for_f32=True, JAX's fallback lowering for the CPU"),

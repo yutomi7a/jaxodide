@@ -35,13 +35,15 @@ jaxodide's tests (float16 to float64), the largest differences from XLA are:
 |---|---:|
 | `exp`, `log`, `pow` | 1 |
 | `sin`, `tanh` | 2 |
+| `logistic` | 2 (3 on 900,000 random float32 and float64 values) |
+| `log1p` | 3 (4 on 900,000 random float32 values) |
 | `erf` | 3 (5 on 2 million random float32 values, none subnormal) |
 | `cos` | 4 |
 | `lgamma` | 0 (1 in float64) |
 
 Every other elementwise primitive gives XLA's bits exactly, jitted and eager. Jitted results come from onnxruntime
 and eager ones from NumPy, so for these functions eager and jitted results may also differ from each other by a few
-ulp, as they may in JAX itself. NumPy has no `erf`, so eager `erf` is computed with onnxruntime too.
+ulp, as they may in JAX itself. Eager `erf`, `log1p` and `logistic` are computed with onnxruntime too.
 
 Since XLA flushes subnormal inputs to zero too, `erf` of a subnormal can differ by more than a few ulp:
 `lax.erf` of float32 `1e-38` is 0 on XLA and `1.128e-38`, a normal number, on jaxodide.
