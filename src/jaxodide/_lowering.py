@@ -456,6 +456,50 @@ def _pow(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     return [graph.compute("Pow", [base, exponent], base_dtype)]
 
 
+def _fused_multiply_add(graph: Graph, a: str, b: str, c: str) -> str:
+    """float32 `a * b + c` rounded once, computed in float64. The product is exact there (48 bits), and the sum's
+    rounding error is TwoSum's exact one; where it is not 0 and the sum's last bit is even, the sum moves one ulp
+    towards the error, which rounds it to odd. Rounding to odd in float64 and then to nearest in float32 gives the
+    correctly rounded float32 result, since float64 has more than 24 + 2 bits (Boldo and Melquiond, 2008)."""
+    float32, float64, int64 = np.dtype(np.float32), np.dtype(np.float64), np.dtype(np.int64)
+    a, b, c = (graph.cast(value, float32, float64) for value in (a, b, c))
+    product = graph.op("Mul", [a, b])
+    total = graph.op("Add", [product, c])
+    part = graph.op("Sub", [total, product])
+    error = graph.op("Add", [graph.op("Sub", [product, graph.op("Sub", [total, part])]), graph.op("Sub", [c, part])])
+    zero = graph.constant(0, float64)
+    # An infinite or NaN sum has a NaN error, and no rounding to fix.
+    inexact = graph.op("Not", [graph.op("Or", [graph.op("Equal", [error, zero]), graph.op("IsNaN", [error])])])
+    bits = graph.op("BitCast", [total], {"to": onnx_type(int64)})
+    even = graph.op("Equal", [graph.op("BitwiseAnd", [bits, graph.constant(1, int64)]), graph.constant(0, int64)])
+    # The bits order the magnitude: + 1 moves away from zero, which is towards the error where both have its sign.
+    away = graph.op("Equal", [graph.op("Less", [error, zero]), graph.op("Less", [total, zero])])
+    step = graph.op("Where", [away, graph.constant(1, int64), graph.constant(-1, int64)])
+    odd = graph.op("Where", [graph.op("And", [inexact, even]), graph.op("Add", [bits, step]), bits])
+    return graph.cast(graph.op("BitCast", [odd], {"to": onnx_type(float64)}), float64, float32)
+
+
+@rule("fma", "fmuladd")
+def _fma(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """`a * b + c` rounded once, as XLA's CPU backend computes fma, and fmuladd in float32 (`_fused_multiply_add`).
+    fmuladd in float16 and bfloat16 is a float32 fma rounded to the dtype, as JAX lowers it for the CPU; XLA's CPU
+    backend rejects fma in those. float64 is not done yet: it needs an exact product in float64 itself."""
+    dtype = _dtype(equation)
+    float32 = np.dtype(np.float32)
+    if dtype == float32:
+        return [_fused_multiply_add(graph, *inputs)]
+    if equation.primitive == "fmuladd" and dtype.itemsize == 2:
+        widened = [graph.cast(value, dtype, float32) for value in inputs]
+        return [graph.cast(_fused_multiply_add(graph, *widened), float32, dtype)]
+    raise LoweringError(f"jaxodide cannot lower {equation.primitive} of {dtype} to ONNX yet")
+
+
+@rule("polynomial")
+def _polynomial(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """As JAX lowers it (`polynomial_lower`): Horner's rule, with fmuladd for floats."""
+    return decomposition(_jax_internals.get("polynomial_lower"), graph, equation, inputs, **equation.params)
+
+
 # ---------------------------------------------------------------- comparisons and logic
 
 

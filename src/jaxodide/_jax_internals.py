@@ -57,6 +57,9 @@ INTERNALS: dict[str, Internal] = {
     "gather_fill": Internal("jax._src.lax.slicing", "_gather_fill", "function",
                             "JAX lowers gather in FILL_OR_DROP mode to it (mlir.lower_fun): a clamped gather, masked "
                             "with the fill value"),
+    "polynomial_lower": Internal("jax._src.lax.lax", "polynomial_lower", "function",
+                                 "JAX lowers polynomial to it (mlir.lower_fun): Horner's rule with fmuladd for floats, "
+                                 "a scan for more than 8 coefficients"),
 }
 
 

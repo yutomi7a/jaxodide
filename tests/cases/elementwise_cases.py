@@ -100,6 +100,19 @@ def cases(dtype_names: list[str]) -> dict:
             results[f"integer_pow {exponent} {name}"] = run(lambda x, y=exponent: lax.integer_pow(x, y), values)
         for primitive, function in BINARY.items():
             results[f"{primitive} {name}"] = run(function, left, right)
+        reversed_values = jax.device_put(host[::-1].copy())
+        if name != "float64":  # float64 fma is not done yet
+            # Horner's rule: fmuladd for floats, mul and add for integers (which wrap).
+            results[f"polynomial {name}"] = run(lambda x: lax.polynomial(x, [3, -1, 2, 7] if host.dtype.kind == "i"
+                                                                            else [3, 1, 2, 7]), values)
+            results[f"polynomial array coefficients {name}"] = run(
+                lambda x, y: lax.polynomial(x, [y, x, y]), values, reversed_values)
+        if is_float(name) and name != "float64":
+            grid = [jax.device_put(array.copy()) for array in np.broadcast_arrays(
+                host[:, None, None], host[None, :, None], host[None, None, :])]
+            results[f"fmuladd {name}"] = run(lax.fmuladd, *grid)
+            if name == "float32":  # XLA's CPU backend has no fma of float16 or bfloat16
+                results[f"fma {name}"] = run(lax.fma, *grid)
         # Every operand between every pair of bounds, NaN and both zeros included, and bounds the wrong way round.
         grid = (jax.device_put(array.copy()) for array in np.broadcast_arrays(
             host[:, None, None], host[None, :, None], host[None, None, :]))
@@ -107,7 +120,7 @@ def cases(dtype_names: list[str]) -> dict:
         results[f"clamp scalar bounds {name}"] = run(lax.clamp, jax.device_put(host[3]), values,
                                                      jax.device_put(host[2]))
         which = jax.device_put(np.arange(len(values)) % 2 == 0)
-        reversed_values, zeros = jax.device_put(host[::-1]), jax.device_put(np.zeros_like(host))
+        zeros = jax.device_put(np.zeros_like(host))
         results[f"select_n bool {name}"] = run(lax.select_n, which, values, reversed_values)
         index = jax.device_put((np.arange(len(values)) % 3).astype(np.int32))
         results[f"select_n int32 {name}"] = run(lax.select_n, index, values, reversed_values, zeros)
@@ -137,7 +150,32 @@ def cases(dtype_names: list[str]) -> dict:
     return results
 
 
+
+
+def fma_cases() -> dict:
+    """float32 fma where rounding twice (in float64, then to float32) would be wrong: products that are float32
+    midpoints with a tiny addend, and random products with an addend that cancels them or not."""
+    midpoint = np.float32(1 + 2**-12)  # its square is 1 + 2**-11 + 2**-24, halfway between two float32s
+    tiny = np.float32(2**-60)
+    rng = np.random.default_rng(0)
+    count = 30_000
+    a, b = (rng.uniform(1, 2, count) * 2.0 ** rng.integers(-12, 13, count) * rng.choice([-1, 1], count)
+            for _ in range(2))
+    a, b = a.astype(np.float32), b.astype(np.float32)
+    product = (a * b).astype(np.float32)
+    c = np.concatenate([-product, rng.standard_normal(count).astype(np.float32) * product, product * tiny])
+    a, b = np.tile(a, 3), np.tile(b, 3)
+    return {
+        "fma midpoints": run(lax.fma, *(jax.device_put(np.array(values, np.float32)) for values in (
+            [midpoint, midpoint, -midpoint, midpoint], [midpoint, -midpoint, midpoint, midpoint],
+            [tiny, -tiny, -tiny, 0.0]))),
+        "fma random": run(lax.fma, *(jax.device_put(values) for values in (a, b, c.astype(np.float32)))),
+        "fmuladd random": run(lax.fmuladd, *(jax.device_put(values) for values in (a, b, c.astype(np.float32)))),
+    }
+
+
 results = cases(DTYPES_32)
+results.update(fma_cases())
 jax.config.update("jax_enable_x64", True)
 results.update({f"x64 {name}": value for name, value in cases(DTYPES_64).items()})
 print(json.dumps(results))
