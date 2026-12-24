@@ -7,16 +7,16 @@ docstring examples of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.sc
 cells of JAX's tutorial pages in `101`, `201` and `notebooks`. An example counts when it passes on JAX; it passes on
 jaxodide when it prints the same there.
 
-Results of 2026-12-23: **222 of 480** doctests and **1 of 17** pages pass on jaxodide.
+Results of 2026-12-24: **232 of 480** doctests and **1 of 17** pages pass on jaxodide.
 
 ## Doctests by module
 
 | Module | Pass on JAX | Pass on jaxodide |
 |---|---:|---:|
-| `jax.numpy` | 314 | 163 |
-| `jax.lax` | 39 | 20 |
-| `jax.scipy.linalg` | 37 | 6 |
-| `jax.numpy.linalg` | 29 | 11 |
+| `jax.numpy` | 314 | 166 |
+| `jax.lax` | 39 | 21 |
+| `jax.scipy.linalg` | 37 | 9 |
+| `jax.numpy.linalg` | 29 | 12 |
 | `jax.nn` | 19 | 17 |
 | `jax.numpy.fft` | 14 | 2 |
 | `jax.scipy.signal` | 7 | 0 |
@@ -24,10 +24,10 @@ Results of 2026-12-23: **222 of 480** doctests and **1 of 17** pages pass on jax
 | `jax.scipy.fft` | 4 | 0 |
 | `jax.scipy.stats` | 4 | 1 |
 | `jax.random` | 3 | 0 |
-| `jax.scipy.cluster` | 1 | 0 |
+| `jax.scipy.cluster` | 1 | 1 |
 | `jax.scipy.integrate` | 1 | 1 |
 | `jax.scipy.interpolate` | 1 | 0 |
-| `jax.scipy.ndimage` | 1 | 0 |
+| `jax.scipy.ndimage` | 1 | 1 |
 
 ## Missing primitives
 
@@ -35,9 +35,8 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 
 | Primitive | Doctests |
 |---|---:|
-| `sort` | 11 |
+| `sort` | 13 |
 | `svd` | 7 |
-| `gather` | 5 |
 | `cumsum` | 4 |
 | `scatter` | 4 |
 | `cholesky` | 4 |
@@ -50,6 +49,7 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 | `schur` | 3 |
 | `lu` | 3 |
 | `atan2` | 2 |
+| `cumprod` | 2 |
 
 ## Tutorial pages
 

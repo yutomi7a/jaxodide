@@ -76,6 +76,7 @@ KERNELS: dict[str, frozenset[np.dtype]] = {
     "Transpose": _names(_ALL), "Concat": _names(_ALL), "Slice": _names(_ALL),
     "Pad": _names(_FLOAT, "int8 int32 int64 uint8 uint32 uint64 bool"),
     "ScatterND": _names(_ALL),  # without a reduction
+    "GatherND": _names(_ALL),
     "MatMul": _names(_FLOAT, "int32 int64 uint32 uint64"),
     "BitShift": _names("uint8 uint32 uint64"),
     "ReduceSum": _names(_FLOAT), "ReduceProd": _names(_FLOAT),
@@ -877,6 +878,87 @@ def _dynamic_update_slice(graph: Graph, equation: Equation, inputs: list[str]) -
     positions = graph.op("Add", [graph.constant(grid, np.int64), starts])
     return [graph.move("ScatterND", [operand, update], dtype,
                        build=lambda moved: [moved[0], positions, moved[1]])]
+
+
+@rule("gather")
+def _gather(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """XLA's gather, as one GatherND of every element of the result.
+
+    Each element's position in the operand is the sum of three parts: the start indices of its slice (the last
+    dimension of `indices`, placed on the operand dimensions of `start_index_map` and clamped into
+    [0, dimension - slice size], as XLA clamps them so that the slice fits), its offset within the slice (along the
+    result's `offset_dims`), and, on the operand's batching dimensions, its index along the matching dimension of
+    `indices`. FILL_OR_DROP is lowered as JAX lowers it (`_gather_fill`): a clamped gather, masked with the fill value.
+    """
+    import jax  # noqa: PLC0415  (jax is imported once jaxodide is installed)
+
+    params = equation.params
+    dtype = _dtype(equation)
+    if params["mode"] == jax.lax.GatherScatterMode.FILL_OR_DROP:
+        return decomposition(_jax_internals.get("gather_fill"), graph, equation, inputs,
+                             dimension_numbers=params["dimension_numbers"], slice_sizes=params["slice_sizes"],
+                             unique_indices=params["unique_indices"],
+                             indices_are_sorted=params["indices_are_sorted"], fill_value=params["fill_value"],
+                             output_shape=equation.out_avals[0].shape, out_sharding=None)
+    numbers = params["dimension_numbers"]
+    operand, indices = inputs
+    operand_shape, slice_sizes = tuple(equation.in_avals[0].shape), tuple(params["slice_sizes"])
+    index_aval = equation.in_avals[1]
+    batch_shape = tuple(index_aval.shape[:-1])
+    out_shape = tuple(equation.out_avals[0].shape)
+    rank = len(operand_shape)
+    if 0 in out_shape:
+        return [graph.move("Expand", [graph.constant(0, dtype)], dtype, [shape_constant(graph, out_shape)],
+                           data_last=False)]
+    if rank == 0:  # every slice is the scalar itself
+        return [graph.move("Expand", [operand], dtype, [shape_constant(graph, out_shape)], data_last=False)]
+
+    # The start indices, in int64: uint64 ones above int64's range are first clamped in their own dtype.
+    start_map = list(numbers.start_index_map)
+    highest = [operand_shape[dimension] - slice_sizes[dimension] for dimension in start_map]
+    index_dtype = np.dtype(index_aval.dtype)
+    starts = indices
+    if index_dtype == np.uint64 and start_map:
+        starts = graph.compute("Min", [starts, graph.constant(highest, np.uint64)], index_dtype)
+    starts = graph.cast(starts, index_dtype, np.dtype(np.int64))
+    # Each start on its operand dimension: a product with a 0/1 matrix, from the last axis of `indices` to the operand.
+    positions: str | None = None
+    if start_map:
+        starts = graph.op("Min", [graph.op("Max", [starts, graph.constant(0, np.int64)]),
+                                  shape_constant(graph, highest)])
+        placement = np.zeros((len(start_map), rank), np.int64)
+        placement[np.arange(len(start_map)), start_map] = 1
+        positions = graph.op("MatMul", [starts, graph.constant(placement, np.int64)])
+    # On the batching dimensions, the index along the matching dimension of `indices`.
+    batching = np.zeros((*batch_shape, rank), np.int64)
+    for operand_dimension, index_dimension in zip(numbers.operand_batching_dims,
+                                                  numbers.start_indices_batching_dims, strict=True):
+        placed = [1] * len(batch_shape)
+        placed[index_dimension] = batch_shape[index_dimension]
+        batching[..., operand_dimension] = np.arange(batch_shape[index_dimension]).reshape(placed)
+    if numbers.operand_batching_dims:
+        batching_name = graph.constant(batching, np.int64)
+        positions = batching_name if positions is None else graph.op("Add", [positions, batching_name])
+    # The result's dimensions: those of the batch (in the order of `indices`) and the offset dimensions.
+    offset_dims = list(numbers.offset_dims)
+    batch_in_out = [dimension for dimension in range(len(out_shape)) if dimension not in offset_dims]
+    position_shape = [1] * len(out_shape)
+    for dimension, size in zip(batch_in_out, batch_shape, strict=True):
+        position_shape[dimension] = size
+    offset_shape = [out_shape[dimension] if dimension in offset_dims else 1 for dimension in range(len(out_shape))]
+    offsets = np.zeros((*offset_shape, rank), np.int64)
+    sliced = [dimension for dimension in range(rank)
+              if dimension not in numbers.collapsed_slice_dims and dimension not in numbers.operand_batching_dims]
+    for out_dimension, operand_dimension in zip(offset_dims, sliced, strict=True):
+        placed = [1] * len(out_shape)
+        placed[out_dimension] = slice_sizes[operand_dimension]
+        offsets[..., operand_dimension] = np.arange(slice_sizes[operand_dimension]).reshape(placed)
+    full = graph.constant(offsets, np.int64)
+    if positions is not None:
+        full = graph.op("Add", [reshape(graph, positions, [*position_shape, rank]), full])
+    if tuple(offset_shape) != out_shape:  # no start indices nor batching dimensions: the same slice for each
+        full = graph.op("Expand", [full, shape_constant(graph, [*out_shape, rank])])
+    return [graph.move("GatherND", [operand], dtype, [full], data_last=False)]
 
 
 # ---------------------------------------------------------------- contractions

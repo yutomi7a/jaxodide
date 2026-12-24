@@ -7,14 +7,15 @@ being built is the computing: each primitive of JAX's jaxprs needs a lowering to
 
 ## What computes
 
-As of 2026-12-23:
+As of 2026-12-24:
 
 - **Elementwise**: arithmetic (`add`, `sub`, `mul`, `div`, `rem`, `pow`, `integer_pow`, `max`, `min`, `neg`, `abs`,
   `sign`, `square`), `exp`, `log`, `sin`, `cos`, `tanh`, `sqrt`, `floor`, `ceil`, `round`, comparisons, logical and
   bitwise operations, shifts, `population_count`, `clz`, `select_n`, `convert_element_type` and
   `bitcast_convert_type`.
 - **Data movement**: `broadcast_in_dim`, `reshape`, `squeeze`, `transpose`, `concatenate`, `slice`, `rev`, `split`,
-  `pad`, `iota`, `dynamic_slice` and `dynamic_update_slice`.
+  `pad`, `iota`, `dynamic_slice`, `dynamic_update_slice` and `gather` (`x[indices]`, `jnp.take`, in each of
+  JAX's modes).
 - **Reductions**: sums, products, maxima and minima, `all`, `any`, `argmax` and `argmin`.
 - **Contractions**: `dot_general` (`jnp.dot`, `matmul`, `einsum`).
 
@@ -24,7 +25,7 @@ In every dtype JAX has, except complex: float16, bfloat16, float32, float64, the
 64 bits, and bool; with `jax_enable_x64` too.
 
 The [target set](../reference/target.md) measures progress: of the docstring examples
-of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 222 of 480 pass on jaxodide; of
+of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 232 of 480 pass on jaxodide; of
 JAX's tutorial pages, 1 of 17 (`101/pytrees.md`).
 
 ## What does not compute yet
@@ -55,7 +56,7 @@ The main gaps, roughly in the order they will be filled:
 - **More elementwise functions**: `erf_inv`, `atan2`, `log1p`, `expm1`, `tan`, the inverse trigonometric and
   hyperbolic functions, `lgamma` and the like.
 - **Sorting and scans**: `sort`, `top_k`, `cumsum` and the other cumulative reductions.
-- **Indexing**: `gather` and `scatter`, which `x[indices]` and `x.at[...]` use.
+- **Indexed updates**: `scatter` and its relatives, which `x.at[...].set()`, `.add()` and the like use.
 - **Control flow**: `cond`, `while`, `scan`, and so `lax.fori_loop`.
 - **Callbacks**: `jax.debug.print`, `jax.debug.callback`, `jax.pure_callback`, `io_callback`.
 - **Linear algebra, FFT and convolutions**.

@@ -3,11 +3,13 @@ line of stdout).
 
 Run with real JAX, or after `jaxodide.install()`: tests/test_compute.py compares the bytes, which must be equal (data
 movement keeps the bits of -0.0 and NaN). The cases include empty arrays, start indices that XLA clamps (negative
-and too large), and negative and interior padding.
+and too large), negative and interior padding, and gathers in each of JAX's modes, with batching dimensions and
+indices of several dtypes.
 """
 import json
 
 import jax
+import jax.numpy as jnp
 import ml_dtypes
 import numpy as np
 from jax import lax
@@ -92,12 +94,56 @@ def cases(dtype_names: list[str]) -> dict:
         add(f"dynamic_slice traced index {name}",
             run(lambda x, i: lax.dynamic_slice(x, (i, i, i), (1, 2, 3)), cube, index))
         add(f"dynamic_index {name}", run(lambda x, i: x[i], cube, index))
+        rows = jax.device_put(np.array([1, 0, 5, -1, -3], np.int32))  # 5 and -3 are out of bounds
+        add(f"gather rows {name}", run(lambda x, i: x[i], cube, rows))
+        add(f"gather points {name}", run(lambda x, i, j: x[i, :, j], cube, rows, rows[::-1]))
+        add(f"gather table {name}", run(lambda x, i, j: x[i[:, None], j[None, :]], cube[0], rows[:3], rows))
+        for mode in ("clip", "fill", "promise_in_bounds"):
+            add(f"gather {mode} {name}", run(lambda x, i, m=mode: x.at[:, :, i].get(mode=m), cube, rows))
+        add(f"gather batched {name}",
+            run(jax.vmap(lambda x, i: x[i]), cube, jax.device_put(np.array([[2, 0], [7, 1]], np.int32))))
     return results
 
 
+def gather_cases() -> dict:
+    """Gathers whose structure does not depend on the dtype, on float32."""
+    matrix = jax.device_put(values("float32", (3, 4)))
+    numbers = lax.GatherDimensionNumbers
+    results = {
+        "gather no indices": run(lambda x: x[jnp.zeros((0,), np.int32)], matrix),
+        "gather no index vector": run(lambda x: lax.gather(
+            x, jnp.zeros((2, 0), np.int32), numbers(offset_dims=(1, 2), collapsed_slice_dims=(), start_index_map=()),
+            (2, 3)), matrix),
+        "gather scalar operand": run(lambda x: lax.gather(
+            x, jnp.zeros((2, 0), np.int32), numbers(offset_dims=(), collapsed_slice_dims=(), start_index_map=()), ()),
+            jax.device_put(np.float32(3.5))),
+        "gather window": run(lambda x, i: lax.gather(
+            x, i, numbers(offset_dims=(1,), collapsed_slice_dims=(0,), start_index_map=(0, 1)), (1, 3),
+            mode=lax.GatherScatterMode.CLIP), matrix, jax.device_put(np.array([[0, 0], [2, 3], [-1, 1]], np.int32))),
+    }
+    for index_dtype in ("uint8", "int8", "int16", "uint16", "uint32"):
+        index = jax.device_put(np.array([2, 0, 200], index_dtype) if index_dtype.startswith("u")
+                               else np.array([2, -1, 100], index_dtype))
+        results[f"gather {index_dtype} indices"] = run(lambda x, i: x[:, i], matrix, index)
+    return results
+
+
+def gather_x64_cases() -> dict:
+    matrix = jax.device_put(values("float64", (3, 4)))
+    numbers = lax.GatherDimensionNumbers(offset_dims=(), collapsed_slice_dims=(0, 1), start_index_map=(0, 1))
+    huge = jax.device_put(np.array([[2**63 + 5, 1], [1, 2**64 - 1], [0, 3]], np.uint64))
+    return {
+        "x64 gather int64 indices": run(lambda x, i: x[i], matrix, jax.device_put(np.array([2, -1, 9], np.int64))),
+        "x64 gather huge uint64 indices": run(lambda x, i: lax.gather(
+            x, i, numbers, (1, 1), mode=lax.GatherScatterMode.CLIP), matrix, huge),
+    }
+
+
 results = cases(DTYPES_32)
+results.update(gather_cases())
 jax.config.update("jax_enable_x64", True)
 results.update({f"x64 {name}": value for name, value in cases(DTYPES_64).items()})
 results["x64 dynamic_slice int64 index"] = run(
     lambda x, i: lax.dynamic_slice(x, (i,), (2,)), jax.device_put(np.arange(5.0)), jax.device_put(np.int64(4)))
+results.update(gather_x64_cases())
 print(json.dumps(results))

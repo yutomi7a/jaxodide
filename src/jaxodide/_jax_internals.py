@@ -54,6 +54,9 @@ INTERNALS: dict[str, Internal] = {
                                     "under jax_debug_nans / jax_debug_infs, eager primitives go to JAX's dispatch"),
     "integer_pow": Internal("jax._src.lax.lax", "_integer_pow", "function",
                             "JAX lowers integer_pow to it (mlir.lower_fun) for exponents other than -1, 1, 2 and 3"),
+    "gather_fill": Internal("jax._src.lax.slicing", "_gather_fill", "function",
+                            "JAX lowers gather in FILL_OR_DROP mode to it (mlir.lower_fun): a clamped gather, masked "
+                            "with the fill value"),
 }
 
 

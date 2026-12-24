@@ -68,7 +68,7 @@ def movement():
 def test_data_movement_matches_jax_bit_for_bit(movement):
     # Exactly, NaNs and -0.0 included: data movement copies bits.
     expected, got = movement
-    assert len(expected) == 358
+    assert len(expected) == 453
     assert [case for case, results in expected.items() if isinstance(results["jit"], str)] == []
     assert {case: results for case, results in got.items() if results != expected[case]} == {}
 
