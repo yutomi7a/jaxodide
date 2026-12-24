@@ -11,7 +11,7 @@ It is unofficial: not affiliated with Google, the JAX authors or the Pyodide pro
   reached through one module, and CI runs it all. Milestone 2 (computing) is in progress: jitted
   functions run as ONNX models and eager primitives are computed with NumPy, so far for the elementwise, data
   movement (gather, scatter and sort included) and reduction primitives, and dot_general (on onnxruntime, eager too);
-  265 of the 480 target doctests and 1 of the 17 target pages (101/pytrees.md) that pass on JAX pass on 2026-12-24.
+  267 of the 480 target doctests and 1 of the 17 target pages (101/pytrees.md) that pass on JAX pass on 2026-12-24.
 - The design is ADR 0001 (`docs/decisions/0001-real-jax-with-own-lowering.md`), accepted on 2026-12-22: the target
   (JAX's documentation examples), the JAX release, the opset, eager in NumPy, one host CPU device, constants as inputs,
   callbacks on the eager path, copying jaxort's writer and runtime, the runtime rules and the milestones. Follow it;

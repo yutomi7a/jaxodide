@@ -9,10 +9,10 @@ being built is the computing: each primitive of JAX's jaxprs needs a lowering to
 
 As of 2026-12-24:
 
-- **Elementwise**: arithmetic (`add`, `sub`, `mul`, `div`, `rem`, `pow`, `integer_pow`, `max`, `min`, `neg`, `abs`,
-  `sign`, `square`), `exp`, `log`, `sin`, `cos`, `tanh`, `erf` (not yet in float64), `sqrt`, `floor`, `ceil`, `round`,
-  comparisons, logical and bitwise operations, shifts, `population_count`, `clz`, `select_n`, `convert_element_type`
-  and `bitcast_convert_type`.
+- **Elementwise**: arithmetic (`add`, `sub`, `mul`, `div`, `rem`, `pow`, `integer_pow`, `max`, `min`, `clamp`, `neg`,
+  `abs`, `sign`, `square`), `exp`, `log`, `sin`, `cos`, `tanh`, `erf` (not yet in float64), `sqrt`, `floor`, `ceil`,
+  `round`, comparisons, logical and bitwise operations, shifts, `population_count`, `clz`, `select_n`,
+  `convert_element_type` and `bitcast_convert_type`.
 - **Data movement**: `broadcast_in_dim`, `reshape`, `squeeze`, `transpose`, `concatenate`, `slice`, `rev`, `split`,
   `unstack`, `pad`, `iota`, `dynamic_slice`, `dynamic_update_slice`, `gather` (`x[indices]`, `jnp.take`) and
   `scatter` (`x.at[...].set()`), in each of JAX's modes.
@@ -27,7 +27,7 @@ In every dtype JAX has, except complex: float16, bfloat16, float32, float64, the
 64 bits, and bool; with `jax_enable_x64` too.
 
 The [target set](../reference/target.md) measures progress: of the docstring examples
-of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 265 of 480 pass on jaxodide; of
+of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 267 of 480 pass on jaxodide; of
 JAX's tutorial pages, 1 of 17 (`101/pytrees.md`).
 
 ## What does not compute yet

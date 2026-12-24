@@ -100,6 +100,12 @@ def cases(dtype_names: list[str]) -> dict:
             results[f"integer_pow {exponent} {name}"] = run(lambda x, y=exponent: lax.integer_pow(x, y), values)
         for primitive, function in BINARY.items():
             results[f"{primitive} {name}"] = run(function, left, right)
+        # Every operand between every pair of bounds, NaN and both zeros included, and bounds the wrong way round.
+        grid = (jax.device_put(array.copy()) for array in np.broadcast_arrays(
+            host[:, None, None], host[None, :, None], host[None, None, :]))
+        results[f"clamp {name}"] = run(lax.clamp, *grid)
+        results[f"clamp scalar bounds {name}"] = run(lax.clamp, jax.device_put(host[3]), values,
+                                                     jax.device_put(host[2]))
         which = jax.device_put(np.arange(len(values)) % 2 == 0)
         reversed_values, zeros = jax.device_put(host[::-1]), jax.device_put(np.zeros_like(host))
         results[f"select_n bool {name}"] = run(lax.select_n, which, values, reversed_values)

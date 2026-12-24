@@ -418,22 +418,33 @@ def _rem(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     return [graph.move("Where", [dividend, remainder], dtype, [zero])]
 
 
-@rule("max", "min")
-def _max_min(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+def _maximum_or_minimum(graph: Graph, left: str, right: str, dtype: np.dtype, maximum: bool) -> str:
     """XLA's max and min propagate NaN and order -0.0 below +0.0 (IEEE 754-2019's maximum and minimum)."""
-    dtype = _dtype(equation)
-    maximum = equation.primitive == "max"
-    result = graph.compute("Max" if maximum else "Min", inputs, dtype)
+    result = graph.compute("Max" if maximum else "Min", [left, right], dtype)
     if not _is_float(dtype):
-        return [result]
+        return result
     # onnxruntime gives either zero for max(-0.0, 0.0) and min(-0.0, 0.0). Where the operands are equal, the AND of
     # their bits is the maximum (+0.0 unless both are -0.0), the OR the minimum; for other equal values both are x.
     bits = _BITS[dtype.itemsize]
-    left, right = (graph.op("BitCast", [value], {"to": onnx_type(bits)}) for value in inputs)
-    combined = graph.op("BitCast", [graph.op("BitwiseAnd" if maximum else "BitwiseOr", [left, right])],
+    left_bits, right_bits = (graph.op("BitCast", [value], {"to": onnx_type(bits)}) for value in (left, right))
+    combined = graph.op("BitCast", [graph.op("BitwiseAnd" if maximum else "BitwiseOr", [left_bits, right_bits])],
                         {"to": onnx_type(dtype)})
-    equal = graph.compute("Equal", inputs, dtype, gives_bool=True)
-    return [graph.move("Where", [combined, result], dtype, [equal])]
+    equal = graph.compute("Equal", [left, right], dtype, gives_bool=True)
+    return graph.move("Where", [combined, result], dtype, [equal])
+
+
+@rule("max", "min")
+def _max_min(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    return [_maximum_or_minimum(graph, *inputs, _dtype(equation), equation.primitive == "max")]
+
+
+@rule("clamp")
+def _clamp(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """`clamp(low, operand, high)`: XLA's min(max(operand, low), high), so a NaN bound gives NaN and a low bound above
+    the high one gives the high one. The bounds are scalars or of the operand's shape."""
+    low, operand, high = inputs
+    dtype = _dtype(equation, 1)
+    return [_maximum_or_minimum(graph, _maximum_or_minimum(graph, operand, low, dtype, True), high, dtype, False)]
 
 
 @rule("pow")

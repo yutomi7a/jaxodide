@@ -175,6 +175,7 @@ def _max_min(left: np.ndarray, right: np.ndarray, *, maximum: bool) -> np.ndarra
 
 RULES["max"] = lambda left, right: _max_min(left, right, maximum=True)
 RULES["min"] = lambda left, right: _max_min(left, right, maximum=False)
+RULES["clamp"] = lambda low, operand, high: _max_min(_max_min(operand, low, maximum=True), high, maximum=False)
 
 
 @rule("pow")
