@@ -51,6 +51,33 @@ Since XLA flushes subnormal inputs to zero too, `erf` of a subnormal can differ 
 `lgamma` is JAX's own algorithm, which XLA's CPU backend runs as jaxlib's code with the same results; in float32,
 float16 and bfloat16 it gives XLA's bits on the tests' values and on 700,000 random float32 values.
 
+## XLA's jit fuses multiplies and adds
+
+When XLA's CPU backend compiles a jitted function, it may compute a multiply followed by an add or a subtract as one
+fused multiply-add, rounded once, although the jaxpr has a `mul` and an `add`, which eager JAX rounds each. jaxodide
+rounds each, jitted too:
+
+<!-- jaxodide only -->
+```python
+import jaxodide
+jaxodide.install()
+import jax
+import numpy as np
+
+x = np.float32(1 + 2**-12)
+print(jax.jit(lambda x: x * x - 1)(x))
+```
+
+```
+0.00048828125
+```
+
+On JAX this prints `0.00048834085`, `x * x - 1` rounded once; eager, `jax.numpy.multiply(x, x) - 1` is
+`0.00048828125` on both. On 100,000 random float32 and float64 triples, XLA's jitted `x * y + z` equals
+`lax.fma(x, y, z)` for all of them, and differs from the multiply and add rounded each for about 23%. Which
+operations XLA fuses depends on how it groups them when it compiles, and jaxodide does not try to follow it; the tests
+compare jitted chains of operations without a multiply followed by an add.
+
 ## float64 multiply-add is not fused
 
 `lax.fmuladd` computes `a * b + c` either rounded once (a fused multiply-add) or as a multiply and an add, each
