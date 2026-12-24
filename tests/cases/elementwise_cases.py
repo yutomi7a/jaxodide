@@ -112,6 +112,14 @@ def cases(dtype_names: list[str]) -> dict:
             results[f"fmuladd {name}"] = run(lax.fmuladd, *grid)
             if name == "float32":  # XLA's CPU backend has no fma of float16 or bfloat16; float64 is not done yet
                 results[f"fma {name}"] = run(lax.fma, *grid)
+            # Operations in a row, each rounded to the dtype: (1 + 2**-11) + 2**-11 is 1 in float16. No multiply is
+            # followed by an add, which XLA's jit fuses into one rounding in float32 and float64.
+            results[f"chain {name}"] = run(lambda x, y: ((x + y) - x) / y * y, left, right)
+            if host.dtype.itemsize == 2:  # exp is exact there, as logistic's float16 form uses it
+                results[f"chain with exp {name}"] = run(lambda x, y: y / (1 + lax.exp(-abs(x))), left, right)
+            small = np.finfo(host.dtype).eps / 2
+            results[f"chain of adds {name}"] = run(lambda x, y: (x + y) + y, jax.device_put(np.ones(3, host.dtype)),
+                                                   jax.device_put(np.array([small, -small / 2, small], host.dtype)))
             results[f"log1p {name}"] = run(lax.log1p, values)
             # Near -1, around 0 where 1 + x rounds, and up to 1.
             near_zero = np.geomspace(1e-8, 1e-2, 200)

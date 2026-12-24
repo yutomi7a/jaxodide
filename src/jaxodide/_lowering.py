@@ -173,9 +173,12 @@ class Graph:
                 gives_bool: bool = False) -> str:
         """`op_type` on inputs of `dtype`, in a wider dtype where onnxruntime has no kernel for `dtype`.
 
-        The result is cast back to `dtype`, unless the operator gives bool (`gives_bool`, comparisons).
+        The result is cast back to `dtype`, unless the operator gives bool (`gives_bool`, comparisons). float16 is
+        always computed in float32, as bfloat16 is: many of onnxruntime's float16 kernels are its float32 ones
+        behind casts, which it leaves out between two such nodes, so that a chain of them rounds to float16 only at
+        its end, where XLA rounds each operation ((1 + 2**-11) + 2**-11 would be 1.0009766, not 1.0).
         """
-        compute_dtype = kernel_dtype(op_type, dtype)
+        compute_dtype = kernel_dtype(op_type, np.dtype(np.float32) if dtype == np.float16 else dtype)
         widened = [self.cast(value, dtype, compute_dtype) for value in inputs]
         result = self.op(op_type, widened, attributes)
         return result if gives_bool else self.cast(result, compute_dtype, dtype)

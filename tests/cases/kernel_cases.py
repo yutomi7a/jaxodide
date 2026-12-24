@@ -1,6 +1,7 @@
 """Find the dtypes in which onnxruntime runs each operator of `_lowering.KERNELS`, and print them as JSON (last line of
 stdout): {operator: [dtype names]}, and whether the kernels of `_lowering.AVOIDED_KERNELS` still give wrong results:
-"Where keeps -0.0" (Where's float32 kernel selecting -0.0), "integer ReduceSum wraps", "int64 ReduceMax is right".
+"Where keeps -0.0" (Where's float32 kernel selecting -0.0), "integer ReduceSum wraps", "int64 ReduceMax is right",
+and whether a chain of float16 Adds rounds only at its end ("float16 chains round once").
 
 Each operator runs on inputs fed at run time (bfloat16 as its bits), so that onnxruntime cannot fold it away. Run on
 jaxodide's runtime: onnxruntime in CPython, onnxruntime-web in Pyodide.
@@ -140,10 +141,20 @@ def int64_maxima_are_right() -> bool:
     return bool(reduction("ReduceMax", np.array([[0, 2**31, 0, 0]], np.int64))[0] == 2**31)
 
 
+def float16_chains_round_once() -> bool:
+    """Whether (1 + 2**-11) + 2**-11 in float16 Adds gives 1.0009766 (rounded once) rather than 1.0 (each Add)."""
+    session = _runtime.build_and_load([("Add", ["x", "y"], ["t"], {}), ("Add", ["t", "y"], ["z"], {})], [],
+                                      [("x", _onnx.FLOAT16, [1]), ("y", _onnx.FLOAT16, [1])],
+                                      [("z", _onnx.FLOAT16, [1])])
+    (result,) = session.run({"x": np.array([1.0], np.float16), "y": np.array([2**-11], np.float16)})
+    return bool(result[0] != np.float16(1.0))
+
+
 dtypes = list(_onnx.DTYPE_TO_ONNX)
 results: dict[str, object] = {op_type: sorted(dtype.name for dtype in dtypes if runs(op_type, dtype))
                               for op_type in _lowering.KERNELS}
 results["Where keeps -0.0"] = where_keeps_negative_zero()
 results["integer ReduceSum wraps"] = integer_sums_wrap()
 results["int64 ReduceMax is right"] = int64_maxima_are_right()
+results["float16 chains round once"] = float16_chains_round_once()
 print(json.dumps(results))
