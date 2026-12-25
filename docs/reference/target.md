@@ -7,13 +7,13 @@ docstring examples of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.sc
 cells of JAX's tutorial pages in `101`, `201` and `notebooks`. An example counts when it passes on JAX; it passes on
 jaxodide when it prints the same there.
 
-Results of 2026-12-24: **276 of 480** doctests and **1 of 17** pages pass on jaxodide.
+Results of 2026-12-25: **302 of 480** doctests and **1 of 17** pages pass on jaxodide.
 
 ## Doctests by module
 
 | Module | Pass on JAX | Pass on jaxodide |
 |---|---:|---:|
-| `jax.numpy` | 314 | 198 |
+| `jax.numpy` | 314 | 223 |
 | `jax.lax` | 39 | 26 |
 | `jax.scipy.linalg` | 37 | 14 |
 | `jax.numpy.linalg` | 29 | 12 |
@@ -22,7 +22,7 @@ Results of 2026-12-24: **276 of 480** doctests and **1 of 17** pages pass on jax
 | `jax.scipy.signal` | 7 | 0 |
 | `jax.scipy.special` | 6 | 2 |
 | `jax.scipy.fft` | 4 | 0 |
-| `jax.scipy.stats` | 4 | 2 |
+| `jax.scipy.stats` | 4 | 3 |
 | `jax.random` | 3 | 0 |
 | `jax.scipy.cluster` | 1 | 1 |
 | `jax.scipy.integrate` | 1 | 1 |
@@ -35,12 +35,11 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 
 | Primitive | Doctests |
 |---|---:|
-| `cumsum` | 11 |
 | `svd` | 7 |
+| `scan` | 4 |
 | `cholesky` | 4 |
 | `conv_general_dilated` | 3 |
 | `platform_index` | 3 |
-| `scan` | 3 |
 | `while` | 3 |
 | `schur` | 3 |
 | `lu` | 3 |
@@ -49,6 +48,7 @@ The primitives whose lowering is missing in the most doctests that fail (a docte
 | `exp2` | 2 |
 | `expm1` | 2 |
 | `log2` | 2 |
+| `stop_gradient` | 2 |
 | `eig` | 2 |
 
 ## Tutorial pages

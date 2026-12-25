@@ -7,7 +7,7 @@ being built is the computing: each primitive of JAX's jaxprs needs a lowering to
 
 ## What computes
 
-As of 2026-12-24:
+As of 2026-12-25:
 
 - **Elementwise**: arithmetic (`add`, `sub`, `mul`, `div`, `rem`, `pow`, `integer_pow`, `max`, `min`, `clamp`, `neg`,
   `abs`, `sign`, `square`), `exp`, `log`, `log1p`, `logistic`, `sin`, `cos`, `tanh`, `erf` (not yet in float64),
@@ -21,7 +21,8 @@ As of 2026-12-24:
   `scatter` (`x.at[...].set()`), in each of JAX's modes.
 - **Sorting**: `sort` (`jnp.sort`, `argsort`, `lexsort`), stable, by any number of keys, and `top_k`.
 - **Indexed sums**: `scatter-add` (`x.at[...].add()`).
-- **Reductions**: sums, products, maxima and minima, `all`, `any`, `argmax` and `argmin`.
+- **Reductions**: sums, products, maxima and minima, `all`, `any`, `argmax` and `argmin`; cumulative sums (`cumsum`),
+  added in XLA's order.
 - **Contractions**: `dot_general` (`jnp.dot`, `matmul`, `einsum`).
 
 [Primitives](../reference/primitives.md) lists every primitive of JAX and what jaxodide does with it.
@@ -30,7 +31,7 @@ In every dtype JAX has, except complex: float16, bfloat16, float32, float64, the
 64 bits, and bool; with `jax_enable_x64` too.
 
 The [target set](../reference/target.md) measures progress: of the docstring examples
-of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 276 of 480 pass on jaxodide; of
+of `jax.numpy`, `jax.lax`, `jax.random`, `jax.nn` and `jax.scipy` that pass on JAX, 302 of 480 pass on jaxodide; of
 JAX's tutorial pages, 1 of 17 (`101/pytrees.md`).
 
 ## What does not compute yet
@@ -45,13 +46,13 @@ jaxodide.install()
 import jax.numpy as jnp
 
 try:
-    jnp.cumsum(jnp.array([3.0, 1.0, 2.0]))
+    jnp.cumprod(jnp.array([3.0, 1.0, 2.0]))
 except NotImplementedError as error:
     print(str(error).splitlines()[0])
 ```
 
 ```
-jaxodide cannot lower the primitive cumsum to ONNX yet
+jaxodide cannot lower the primitive cumprod to ONNX yet
 ```
 
 The main gaps, roughly in the order they will be filled:
@@ -60,7 +61,7 @@ The main gaps, roughly in the order they will be filled:
   ...) do not yet.
 - **More elementwise functions**: float64 `erf` and `fma`, `erf_inv`, `atan2`, `expm1`, `tan`, the inverse
   trigonometric and hyperbolic functions, `digamma` and the like.
-- **Scans**: `cumsum` and the other cumulative reductions.
+- **Cumulative reductions** other than sums: `cumprod`, `cummax`, `cummin`, `cumlogsumexp`.
 - **More indexed updates**: `x.at[...].multiply()`, `.min()`, `.max()` and `lax.scatter_apply` (`scatter-mul`,
   `scatter-min`, `scatter-max`, and `scatter` with an update function).
 - **Control flow**: `cond`, `while`, `scan`, and so `lax.fori_loop`.

@@ -1527,6 +1527,89 @@ def _top_k(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     return [values, graph.cast(indices, np.dtype(np.int64), np.dtype(np.int32))]
 
 
+# XLA's CPU compiler rewrites a cumulative sum longer than this into blocks of this length (ReduceWindowRewriter).
+_SCAN_BLOCK = 16
+
+
+def _moved_along(graph: Graph, operand: str, dtype: np.dtype, shape: Sequence[int], axis: int, amount: int) -> str:
+    """`operand` moved `amount` places along `axis` (to later places if positive), with zeros in the gap."""
+    starts, limits = [0] * len(shape), list(shape)
+    pads = [0] * (2 * len(shape))
+    if amount > 0:
+        limits[axis] -= amount
+        pads[axis] = amount
+    else:
+        starts[axis] = -amount
+        pads[len(shape) + axis] = -amount
+    return _pad_node(graph, _slice(graph, operand, starts, limits), graph.constant(0, dtype), pads, dtype)
+
+
+def _window_sums(graph: Graph, operand: str, dtype: np.dtype, shape: Sequence[int], axis: int,
+                 reverse: bool) -> str:
+    """XLA's reduce-window for a cumulative sum: each output adds its window in ascending order, from 0, so that
+    x_0 ... x_(n-1) give ((0 + x_0) + x_1) + ... + x_j at j, or with `reverse` ((0 + x_j) + x_(j+1)) + ... + x_(n-1)
+    (not a running sum from the end). All windows at once: step s adds the operand shifted to line up each window's
+    s-th element, and 0 where a window is shorter, which changes no sum that started from +0."""
+    size = shape[axis]
+    total = ""
+    for step in range(size):
+        amount = -step if reverse else size - 1 - step
+        shifted = operand if amount == 0 else _moved_along(graph, operand, dtype, shape, axis, amount)
+        total = _plus_zero(graph, shifted, dtype) if step == 0 else graph.compute("Add", [total, shifted], dtype)
+    return total
+
+
+def _plus_zero(graph: Graph, value: str, dtype: np.dtype) -> str:
+    """0 + value: -0.0 becomes +0.0. Not as an Add, which onnxruntime's optimizer leaves out when the 0 is a
+    constant."""
+    if not _is_float(dtype):
+        return value
+    zero = graph.constant(0, dtype)
+    is_zero = graph.compute("Equal", [value, zero], dtype, gives_bool=True)
+    return graph.move("Where", [zero, value], dtype, [is_zero])
+
+
+def _cumulative_sum(graph: Graph, operand: str, dtype: np.dtype, shape: Sequence[int], axis: int,
+                    reverse: bool) -> str:
+    """As XLA's CPU backend sums: up to `_SCAN_BLOCK` elements in one window each; longer axes padded with zeros to
+    whole blocks, summed in windows within each block, and each block's sum added to the (recursive) cumulative sum
+    of the blocks before it (after it, with `reverse`)."""
+    size = shape[axis]
+    if size <= _SCAN_BLOCK:
+        return _window_sums(graph, operand, dtype, shape, axis, reverse)
+    blocks = -(-size // _SCAN_BLOCK)
+    if blocks * _SCAN_BLOCK > size:
+        pads = [0] * (2 * len(shape))
+        pads[len(shape) + axis] = blocks * _SCAN_BLOCK - size
+        operand = _pad_node(graph, operand, graph.constant(0, dtype), pads, dtype)
+    block_shape = [*shape[:axis], blocks, _SCAN_BLOCK, *shape[axis + 1:]]
+    within = _window_sums(graph, reshape(graph, operand, block_shape), dtype, block_shape, axis + 1, reverse)
+    starts = [0] * len(block_shape)
+    starts[axis + 1] = 0 if reverse else _SCAN_BLOCK - 1
+    limits = list(block_shape)
+    limits[axis + 1] = starts[axis + 1] + 1
+    totals_shape = [*shape[:axis], blocks, *shape[axis + 1:]]
+    totals = reshape(graph, _slice(graph, within, starts, limits), totals_shape)
+    scanned = _cumulative_sum(graph, totals, dtype, totals_shape, axis, reverse)
+    before = _moved_along(graph, scanned, dtype, totals_shape, axis, -1 if reverse else 1)
+    one_per_block = [*shape[:axis], blocks, 1, *shape[axis + 1:]]
+    summed = graph.compute("Add", [within, reshape(graph, before, one_per_block)], dtype)
+    flat_shape = [*shape[:axis], blocks * _SCAN_BLOCK, *shape[axis + 1:]]
+    return _slice(graph, reshape(graph, summed, flat_shape), [0] * len(shape), list(shape))
+
+
+@rule("cumsum")
+def _cumsum(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+    """XLA's cumulative sum, in its order of additions (`_cumulative_sum`). Along an axis of length 1, XLA copies the
+    operand, so that -0.0 stays -0.0, except in bfloat16, which it sums in float32 and so gives 0 + x."""
+    dtype = _dtype(equation)
+    shape = tuple(equation.in_avals[0].shape)
+    axis = equation.params["axis"]
+    if 0 in shape or (shape[axis] == 1 and dtype != np.dtype(ml_dtypes.bfloat16)):
+        return list(inputs)
+    return [_cumulative_sum(graph, inputs[0], dtype, shape, axis, equation.params["reverse"])]
+
+
 @rule("copy", "copy_p")
 def _copy(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
     return list(inputs)

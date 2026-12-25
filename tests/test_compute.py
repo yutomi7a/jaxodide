@@ -152,6 +152,6 @@ REDUCTION_ERROR_FACTOR = 2.0
 def test_reductions_match_jax():
     # Maxima, minima and indices with -0.0, NaN and ties; sums that wrap; reductions of nothing.
     expected, got = _run("reduction_cases.py", stand_in=False), _run("reduction_cases.py", stand_in=True)
-    assert len(expected) == 484
+    assert len(expected) == 679
     assert [case for case, results in expected.items() if isinstance(results["jit"], str)] == []
     check_contractions_match_jax(expected, got, REDUCTION_ERROR_FACTOR)

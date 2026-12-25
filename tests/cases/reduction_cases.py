@@ -1,10 +1,11 @@
-"""Compute JAX's reductions (sum, product, max, min, and, or, xor, argmax, argmin) in every dtype, jitted and eager,
-and print the results as JSON (last line of stdout).
+"""Compute JAX's reductions (sum, product, max, min, and, or, xor, argmax, argmin) and cumulative sums in every
+dtype, jitted and eager, and print the results as JSON (last line of stdout).
 
 Run with real JAX, or after `jaxodide.install()`: tests/test_compute.py compares the values. Maxima, minima, the
 bitwise reductions and the indices must be equal, -0.0 and NaN included; integer sums and products too (they wrap).
 Float sums and products may differ in the order of their operations, within a bound given by "scale": the same
-reduction in float64 NumPy on the magnitudes (for products, times the number of factors).
+reduction in float64 NumPy on the magnitudes (for products, times the number of factors). Cumulative sums must be
+equal: jaxodide adds in XLA's order, which differs from a running sum along axes longer than 16.
 """
 import json
 
@@ -111,6 +112,21 @@ def cases(names: list[str]) -> dict:
                 add(f"{primitive} two axes {name}", run(lambda x, p=primitive: getattr(lax, p)(x, (0, 2)), cube))
                 add(f"{primitive} edges {name}", run(lambda x, p=primitive: getattr(lax, p)(x, (1,)), edge))
                 add(f"{primitive} empty {name}", run(lambda x, p=primitive: getattr(lax, p)(x, (0,)), empty))
+        if not is_bool:  # cumsum takes numbers only
+            long = jax.device_put(values(name, (2, 300)))  # 19 blocks of 16, so the blocks' sums are in blocks too
+            for reverse in (False, True):
+                direction = " reverse" if reverse else ""
+                for axis in (0, 1, 2):
+                    add(f"cumsum {axis}{direction} {name}",
+                        run(lambda x, a=axis, r=reverse: lax.cumsum(x, a, reverse=r), cube))
+                add(f"cumsum long{direction} {name}", run(lambda x, r=reverse: lax.cumsum(x, 1, reverse=r), long))
+                for axis in (0, 1):
+                    add(f"cumsum edges {axis}{direction} {name}",
+                        run(lambda x, a=axis, r=reverse: lax.cumsum(x, a, reverse=r), edge))
+                add(f"cumsum length 1{direction} {name}",
+                    run(lambda x, r=reverse: lax.cumsum(x, 1, reverse=r), jax.device_put(edges(name)[:, :1])))
+            add(f"cumsum empty {name}", run(lambda x: lax.cumsum(x, 0), empty))
+            add(f"cumsum empty rows {name}", run(lambda x: lax.cumsum(x, 1), empty))
     return results
 
 
@@ -123,6 +139,9 @@ results["jnp.argmax"] = run(jnp.argmax, matrix)
 results["jnp.all"] = run(lambda x: jnp.all(x > 0, axis=1), matrix)
 results["jnp.any"] = run(lambda x: jnp.any(x > 1), matrix)
 results["jnp.sum float16"] = run(jnp.sum, jax.device_put(values("float16", (300,))), scale=sum_scale((0,)))
+results["jnp.cumsum"] = run(jnp.cumsum, matrix)
+results["cumsum 5000"] = run(lambda x: lax.cumsum(x, 0), jax.device_put(values("float32", (5000,))))  # 3 levels
+results["grad of a cumsum"] = run(jax.grad(lambda x: jnp.sum(jnp.cumsum(x, axis=1) * jnp.arange(7.0))), matrix)
 results["grad of a sum"] = run(jax.grad(lambda x: jnp.sum(x ** 2 * jnp.arange(7.0))), matrix)
 jax.config.update("jax_enable_x64", True)
 results.update({f"x64 {name}": value for name, value in cases(DTYPES_64).items()})
