@@ -178,6 +178,20 @@ RULES["min"] = lambda left, right: _max_min(left, right, maximum=False)
 RULES["clamp"] = lambda low, operand, high: _max_min(_max_min(operand, low, maximum=True), high, maximum=False)
 
 
+def _total_order_keys(operand: np.ndarray) -> np.ndarray:
+    """Floats as integers in IEEE 754's totalOrder (negative floats, as integers, order the other way: flipping every
+    bit but the sign reverses them); other dtypes as they are."""
+    if not _is_float(operand.dtype):
+        return operand
+    signed = operand.view(f"int{8 * operand.dtype.itemsize}")
+    return np.where(signed < 0, signed ^ np.iinfo(signed.dtype).max, signed)
+
+
+for _name, _function in (("eq_to", np.equal), ("le_to", np.less_equal), ("lt_to", np.less)):
+    RULES[_name] = lambda left, right, _function=_function: _function(_total_order_keys(left),
+                                                                       _total_order_keys(right))
+
+
 @rule("pow")
 def _pow(base: np.ndarray, exponent: np.ndarray) -> np.ndarray:
     return np.power(base, exponent.astype(base.dtype))

@@ -11,8 +11,9 @@ As of 2026-12-24:
 
 - **Elementwise**: arithmetic (`add`, `sub`, `mul`, `div`, `rem`, `pow`, `integer_pow`, `max`, `min`, `clamp`, `neg`,
   `abs`, `sign`, `square`), `exp`, `log`, `log1p`, `logistic`, `sin`, `cos`, `tanh`, `erf` (not yet in float64),
-  `lgamma`, `sqrt`, `floor`, `ceil`, `round`, comparisons, logical and bitwise operations, shifts, `population_count`,
-  `clz`, `select_n`, `convert_element_type` and `bitcast_convert_type`.
+  `lgamma`, `sqrt`, `floor`, `ceil`, `round`, comparisons (also in IEEE 754's totalOrder: `eq_to`, `le_to`, `lt_to`),
+  logical and bitwise operations, shifts, `population_count`, `clz`, `select_n`, `convert_element_type` and
+  `bitcast_convert_type`.
 - **Multiply-add**: `fma` and `fmuladd`, rounded once as on XLA (float64 `fmuladd` as a multiply and an add, float64
   `fma` not yet), and `polynomial` (`lax.polynomial`) of up to 8 coefficients (JAX evaluates more with `scan`).
 - **Data movement**: `broadcast_in_dim`, `reshape`, `squeeze`, `transpose`, `concatenate`, `slice`, `rev`, `split`,

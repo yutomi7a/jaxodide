@@ -60,7 +60,8 @@ SHIFTS = {"shift_left": lax.shift_left, "shift_right_logical": lax.shift_right_l
 FLOAT_UNARY = {"floor": lax.floor, "ceil": lax.ceil, "is_finite": lax.is_finite, "exp": lax.exp, "log": lax.log,
                "sin": lax.sin, "cos": lax.cos, "tanh": lax.tanh, "sqrt": lax.sqrt}
 BINARY = {"add": lax.add, "sub": lax.sub, "mul": lax.mul, "div": lax.div, "rem": lax.rem, "max": lax.max,
-          "min": lax.min, "eq": lax.eq, "ne": lax.ne, "lt": lax.lt, "le": lax.le, "gt": lax.gt, "ge": lax.ge}
+          "min": lax.min, "eq": lax.eq, "ne": lax.ne, "lt": lax.lt, "le": lax.le, "gt": lax.gt, "ge": lax.ge,
+          "eq_to": lax.eq_to_p.bind, "le_to": lax.le_to_p.bind, "lt_to": lax.lt_to_p.bind}
 LOGICAL = {"and": lax.bitwise_and, "or": lax.bitwise_or, "xor": lax.bitwise_xor}
 POWERS = [2, 3, -1, 5, -3, 0]
 
@@ -161,7 +162,8 @@ def cases(dtype_names: list[str]) -> dict:
                                                       values)
     host = np.array([False, True])
     booleans, left, right = (jax.device_put(array) for array in (host, host[:, None], host[None, :]))
-    for primitive, function in {**LOGICAL, "eq": lax.eq, "ne": lax.ne}.items():
+    for primitive, function in {**LOGICAL, "eq": lax.eq, "ne": lax.ne, "eq_to": lax.eq_to_p.bind,
+                                "le_to": lax.le_to_p.bind, "lt_to": lax.lt_to_p.bind}.items():
         results[f"{primitive} bool"] = run(function, left, right)
     results["not bool"] = run(lax.bitwise_not, booleans)
     for target in dtype_names:
@@ -194,8 +196,27 @@ def fma_cases() -> dict:
     }
 
 
+def total_order_cases(dtype_names: list[str]) -> dict:
+    """eq_to, le_to and lt_to of every pair of floats that only totalOrder tells apart: both zeros, subnormals, NaNs
+    of either sign, with a payload and signaling, as bits."""
+    results = {}
+    for name in dtype_names:
+        dtype = np.dtype(ml_dtypes.bfloat16 if name == "bfloat16" else name)
+        bits = np.dtype(f"uint{8 * dtype.itemsize}")
+        sign, infinity, quiet = (int(np.array(value, dtype).view(bits)) for value in (-0.0, np.inf, np.nan))
+        patterns = [0, sign, 1, sign | 1, infinity, sign | infinity, quiet, quiet | 1, sign | quiet,
+                    sign | quiet | 1, infinity | 1, int(np.array(1.0, dtype).view(bits))]
+        host = np.array(patterns, bits).view(dtype)
+        left, right = (jax.device_put(array) for array in (host[:, None], host[None, :]))
+        for primitive in ("eq_to", "le_to", "lt_to"):
+            results[f"{primitive} total order {name}"] = run(getattr(lax, f"{primitive}_p").bind, left, right)
+    return results
+
+
 results = cases(DTYPES_32)
 results.update(fma_cases())
+results.update(total_order_cases(["float32", "float16", "bfloat16"]))
 jax.config.update("jax_enable_x64", True)
 results.update({f"x64 {name}": value for name, value in cases(DTYPES_64).items()})
+results.update({f"x64 {name}": value for name, value in total_order_cases(["float64"]).items()})
 print(json.dumps(results))

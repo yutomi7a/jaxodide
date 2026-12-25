@@ -568,6 +568,22 @@ for _primitive, _op_type in (("eq", "Equal"), ("lt", "Less"), ("le", "LessOrEqua
 RULES["ne"] = _comparison("Equal", negate=True)
 
 
+def _total_order_comparison(op_type: str) -> Rule:
+    """XLA's TOTALORDER comparisons (eq_to, le_to, lt_to): floats in IEEE 754's totalOrder, -NaN < -inf < ... < -0.0
+    < +0.0 < ... < +inf < +NaN, NaNs by their payloads, compared as integer keys; other dtypes by their values."""
+    def lower(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
+        dtype = _dtype(equation)
+        if not _is_float(dtype):
+            return [graph.compute(op_type, inputs, dtype, gives_bool=True)]
+        keys = [_sort_keys(graph, operand, dtype, total_order=True) for operand in inputs]
+        return [graph.compute(op_type, keys, _KEY_DTYPES[dtype.itemsize], gives_bool=True)]
+    return lower
+
+
+for _primitive, _op_type in (("eq_to", "Equal"), ("le_to", "LessOrEqual"), ("lt_to", "Less")):
+    RULES[_primitive] = _total_order_comparison(_op_type)
+
+
 def _logical(boolean: str, bitwise: str) -> Rule:
     def lower(graph: Graph, equation: Equation, inputs: list[str]) -> list[str]:
         dtype = _dtype(equation)
